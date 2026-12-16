@@ -1,4 +1,4 @@
-// API ParentsControl, не зависит от платформы и базы данных (как src/core/api.js в costs).
+// API Usage Stats, не зависит от платформы и базы данных (как src/core/api.js в costs).
 //   /api/v1/*  — для агента (токен устройства в Authorization)
 //   /api/*     — для веб-страницы родителя (cookie после входа по паролю)
 

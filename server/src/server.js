@@ -60,4 +60,4 @@ createServer(async (req, res) => {
     console.error(e);
     res.writeHead(500).end('Internal error');
   }
-}).listen(port, () => console.log(`ParentsControl: http://localhost:${port}`));
+}).listen(port, () => console.log(`Usage Stats: http://localhost:${port}`));

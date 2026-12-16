@@ -17,7 +17,7 @@ export async function exportBackup(store) {
 export const backupCounts = (data) => Object.fromEntries(TABLES.map((t) => [t, data.tables[t]?.length ?? 0]));
 
 export function validateBackup(data) {
-  if (data?.format !== BACKUP_FORMAT || !data.tables) throw new Error('Это не файл резервной копии ParentsControl');
+  if (data?.format !== BACKUP_FORMAT || !data.tables) throw new Error('Это не файл резервной копии Usage Stats');
   for (const t of TABLES) if (!Array.isArray(data.tables[t])) throw new Error(`В копии нет таблицы ${t}`);
   return data;
 }

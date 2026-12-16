@@ -27,7 +27,7 @@ type Client struct {
 }
 
 func New(baseURL, token, version string) *Client {
-	return &Client{BaseURL: baseURL, Token: token, UserAgent: "ParentsControlAgent/" + version, HTTP: &http.Client{Timeout: 30 * time.Second}}
+	return &Client{BaseURL: baseURL, Token: token, UserAgent: "UsageStats/" + version, HTTP: &http.Client{Timeout: 30 * time.Second}}
 }
 
 type apiError struct {

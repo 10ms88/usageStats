@@ -202,5 +202,5 @@ gw = gw
   : yc(['serverless', 'api-gateway', 'create', '--name', NAME, '--spec', specPath]);
 
 console.log(`\n✔ Готово: https://${gw.domain}`);
-console.log('Этот адрес укажите агенту при установке: pc-agent.exe install -server https://' + gw.domain + ' -code <код>');
+console.log('Этот адрес укажите агенту при установке: usagestats.exe install -server https://' + gw.domain + ' -code <код>');
 process.exit(0);

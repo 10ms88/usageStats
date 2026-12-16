@@ -305,7 +305,7 @@ async function devicesView() {
           h('p', 'Код подключения (действует 1 час, один раз):'),
           h('div.code-big', code),
           h('p', 'На компьютере ребёнка откройте командную строку от имени администратора и выполните:'),
-          h('code.cmd', `pc-agent.exe install -server ${location.origin} -code ${code}`),
+          h('code.cmd', `usagestats.exe install -server ${location.origin} -code ${code}`),
           h('p.small.muted', 'Агент скопирует себя в Program Files, установится как служба Windows с автозапуском и начнёт отправлять список программ каждые 5 минут.'),
         );
       } catch (ex) {

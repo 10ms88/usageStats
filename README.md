@@ -1,6 +1,6 @@
-# ParentsControl (usageStats)
+# Usage Stats
 
-Родительский контроль для Windows: агент раз в 5 минут отправляет список запущенных программ,
+Статистика использования программ на Windows: агент раз в 5 минут отправляет список запущенных программ,
 сервер в Yandex Cloud считает время по программам и показывает родителю отчёт за день, правила и тревоги.
 
 Архитектура: [ParentsControl: архитектура и формат данных](https://claude.ai/artifact/WdGoPLTdMwp3gbamQkRcoC).
@@ -76,29 +76,33 @@ npm run deploy:yandex
 
 ```
 cd agent
-GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o bin/pc-agent.exe ./cmd/agent
+GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o bin/usagestats.exe ./cmd/agent
 go test ./...
 ```
 
 Установка на компьютере ребёнка (командная строка от имени администратора):
 
 1. На странице родителя: «Компьютеры» → «Подключить компьютер» → код.
-2. `pc-agent.exe install -server https://<адрес API Gateway> -code ABCD-2345`
+2. `usagestats.exe install -server https://<адрес API Gateway> -code ABCD-2345`
 
-Агент копирует себя в `C:\Program Files\ParentsControl\`, ставит службу `ParentsControlAgent`
+Агент копирует себя в `C:\Program Files\UsageStats\`, ставит службу `UsageStats`
 (автозапуск, от имени SYSTEM, перезапуск при сбое) и хранит настройки, токен, буфер и журнал
-в `C:\ProgramData\ParentsControl\` с доступом только для SYSTEM и администраторов.
+в `C:\ProgramData\UsageStats\` с доступом только для SYSTEM и администраторов.
 Ребёнок без прав администратора не может остановить службу или прочитать токен.
 
-С версии 0.2.0 служба запускает в сеансе пользователя помощника (`pc-agent.exe helper`): он видит активное окно,
+С версии 0.2.0 служба запускает в сеансе пользователя помощника (`usagestats.exe helper`): он видит активное окно,
 его заголовок и время без ввода. По этим данным отчёт показывает реальное время работы с программами, а лимиты
 считаются по нему. Помощника запускает и перезапускает служба, отдельной установки он не требует.
 
-Обновление агента: собрать новую версию и выполнить `pc-agent.exe install` от администратора без `-code`:
+Обновление агента: собрать новую версию и выполнить `usagestats.exe install` от администратора без `-code`:
 сохранённое подключение останется, служба перезапустится с новым exe.
 
-Другие команды: `pc-agent.exe status`, `pc-agent.exe once` (показать снимок без отправки),
-`pc-agent.exe uninstall [-purge]`.
+Версия 0.3.0 сменила название: при `install` старая служба `ParentsControlAgent` удаляется, подключение
+и неотправленные снимки переносятся из `C:\ProgramData\ParentsControl\`, старые папки удаляются.
+Ресурсы в Yandex Cloud сохранили имена `parents-control*`: их переименование означало бы новую базу.
+
+Другие команды: `usagestats.exe status`, `usagestats.exe once` (показать снимок без отправки),
+`usagestats.exe uninstall [-purge]`.
 
 ## Что дальше
 

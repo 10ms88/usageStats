@@ -35,7 +35,7 @@ const KNOWN = {
     'gamebar.exe', 'gamebarftserver.exe', 'widgetservice.exe', 'nvcontainer.exe', 'rtkauduservice64.exe', 'igfxem.exe',
     'cmd.exe', 'werfault.exe', 'audiodg.exe', 'ngciso.exe', 'filecoauth.exe', 'microsoft.sharepoint.exe',
     'cef_server.exe', 'dfssearchservice.exe', 'hwmdccenter.exe', 'onedrive.sync.service.exe', 'fsnotifier.exe',
-    'fsnotifier64.exe', 'node.exe', 'java.exe', 'openvpn-gui.exe', 'lightshot.exe', 'pc-agent.exe', 'everything.exe',
+    'fsnotifier64.exe', 'node.exe', 'java.exe', 'openvpn-gui.exe', 'lightshot.exe', 'usagestats.exe', 'pc-agent.exe', 'everything.exe',
     'openvpn.exe', 'mbamessagecenter.exe', 'messagecenterui.exe', 'hwmdcui.exe', 'hwtransferstation.exe',
   ],
 };

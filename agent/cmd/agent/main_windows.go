@@ -1,13 +1,13 @@
 //go:build windows
 
-// pc-agent — служба Windows, которая раз в 5 минут отправляет на сервер список запущенных программ.
+// usagestats — служба Windows, которая раз в 5 минут отправляет на сервер список запущенных программ.
 //
-//	pc-agent.exe install -server https://<api-gateway> -code ABCD-2345   установить и запустить службу (от администратора)
-//	pc-agent.exe uninstall [-purge]                                       остановить и удалить службу (-purge: и данные)
-//	pc-agent.exe status                                                    состояние службы и очереди
-//	pc-agent.exe once                                                      показать снимок, ничего не отправляя
-//	pc-agent.exe run                                                       запуск в консоли (служба запускает его сама)
-//	pc-agent.exe helper                                                    помощник в сеансе пользователя (запускает служба)
+//	usagestats.exe install -server https://<api-gateway> -code ABCD-2345   установить и запустить службу (от администратора)
+//	usagestats.exe uninstall [-purge]                                       остановить и удалить службу (-purge: и данные)
+//	usagestats.exe status                                                    состояние службы и очереди
+//	usagestats.exe once                                                      показать снимок, ничего не отправляя
+//	usagestats.exe run                                                       запуск в консоли (служба запускает его сама)
+//	usagestats.exe helper                                                    помощник в сеансе пользователя (запускает служба)
 package main
 
 import (
@@ -29,23 +29,27 @@ import (
 )
 
 // Version подставляется при сборке: -ldflags "-X main.Version=0.1.0".
-var Version = "0.2.0"
+var Version = "0.3.0"
 
 const (
-	serviceName    = "ParentsControlAgent"
-	serviceDisplay = "Parents Control Agent"
-	serviceDesc    = "Раз в 5 минут отправляет список запущенных программ на сервер родительского контроля."
-	exeName        = "pc-agent.exe"
+	serviceName    = "UsageStats"
+	serviceDisplay = "Usage Stats"
+	serviceDesc    = "Собирает статистику использования программ."
+	exeName        = "usagestats.exe"
+
+	// прежние имена (до 0.3.0): install переносит подключение и убирает старую службу
+	legacyServiceName = "ParentsControlAgent"
+	legacyDirName     = "ParentsControl"
 )
 
 func usage() {
-	fmt.Fprintf(os.Stderr, `pc-agent %s — агент родительского контроля
+	fmt.Fprintf(os.Stderr, `usagestats %s — Usage Stats, статистика использования программ
 
-  pc-agent.exe install -server https://<адрес сервера> -code <код со страницы родителя>
-  pc-agent.exe uninstall [-purge]
-  pc-agent.exe status
-  pc-agent.exe once
-  pc-agent.exe run
+  usagestats.exe install -server https://<адрес сервера> -code <код со страницы родителя>
+  usagestats.exe uninstall [-purge]
+  usagestats.exe status
+  usagestats.exe once
+  usagestats.exe run
 `, Version)
 }
 

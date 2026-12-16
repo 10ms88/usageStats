@@ -2,7 +2,7 @@
   "name": "parents-control-server",
   "version": "0.1.0",
   "private": true,
-  "description": "ParentsControl: приём снимков процессов и отчёты для родителя. Yandex Cloud Functions + YDB",
+  "description": "Usage Stats: приём снимков процессов и отчёты для родителя. Yandex Cloud Functions + YDB",
   "type": "module",
   "engines": { "node": ">=22" },
   "scripts": {

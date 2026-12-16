@@ -37,6 +37,7 @@ func install(server, code string) error {
 	if err := protect(dir); err != nil {
 		return fmt.Errorf("права на %s: %w", dir, err)
 	}
+	migrateLegacy(m, dir)
 
 	cfg, _ := config.Load(dir)
 	switch {
@@ -196,7 +197,7 @@ func installDir() string {
 	if pf == "" {
 		pf = `C:\Program Files`
 	}
-	return filepath.Join(pf, "ParentsControl")
+	return filepath.Join(pf, "UsageStats")
 }
 
 // copySelf кладёт exe в Program Files, куда у обычного пользователя нет прав на запись.
@@ -262,4 +263,36 @@ func clearBuffer(dir string) (int, error) {
 		_ = buf.Remove(it)
 	}
 	return len(items), nil
+}
+
+// migrateLegacy переносит установку со старым названием (ParentsControlAgent, до 0.3.0):
+// останавливает и удаляет старую службу, переносит настройки и неотправленные снимки, удаляет старые папки.
+func migrateLegacy(m *mgr.Mgr, dir string) {
+	if s, err := m.OpenService(legacyServiceName); err == nil {
+		stopService(s)
+		if err := s.Delete(); err == nil {
+			fmt.Println("Старая служба", legacyServiceName, "удалена")
+		}
+		s.Close()
+	}
+	oldData := filepath.Join(filepath.Dir(dir), legacyDirName)
+	if _, err := os.Stat(oldData); err != nil || strings.EqualFold(oldData, dir) {
+		return
+	}
+	if _, err := config.Load(dir); err != nil {
+		for _, name := range []string{"config.json", "state.json"} {
+			if data, err := os.ReadFile(filepath.Join(oldData, name)); err == nil {
+				_ = os.WriteFile(filepath.Join(dir, name), data, 0o600)
+			}
+		}
+		if entries, err := os.ReadDir(filepath.Join(oldData, "buffer")); err == nil {
+			_ = os.MkdirAll(filepath.Join(dir, "buffer"), 0o700)
+			for _, e := range entries {
+				_ = os.Rename(filepath.Join(oldData, "buffer", e.Name()), filepath.Join(dir, "buffer", e.Name()))
+			}
+		}
+		fmt.Println("Подключение перенесено из", oldData)
+	}
+	_ = os.RemoveAll(oldData)
+	_ = os.RemoveAll(filepath.Join(filepath.Dir(installDir()), legacyDirName))
 }

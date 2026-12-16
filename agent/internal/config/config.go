@@ -1,4 +1,4 @@
-// Package config хранит настройки агента и номер последнего снимка в %ProgramData%\ParentsControl.
+// Package config хранит настройки агента и номер последнего снимка в %ProgramData%\UsageStats.
 package config
 
 import (
@@ -61,15 +61,15 @@ func NormalizeServerURL(raw string) string {
 	return strings.TrimRight(strings.TrimSpace(raw), "/")
 }
 
-// Dir — папка данных агента: %ProgramData%\ParentsControl (или PC_AGENT_DIR для тестов и разработки).
+// Dir — папка данных агента: %ProgramData%\UsageStats (или PC_AGENT_DIR для тестов и разработки).
 func Dir() string {
 	if d := os.Getenv("PC_AGENT_DIR"); d != "" {
 		return d
 	}
 	if pd := os.Getenv("ProgramData"); pd != "" {
-		return filepath.Join(pd, "ParentsControl")
+		return filepath.Join(pd, "UsageStats")
 	}
-	return filepath.Join(os.TempDir(), "ParentsControl")
+	return filepath.Join(os.TempDir(), "UsageStats")
 }
 
 // Load читает config.json из dir.
