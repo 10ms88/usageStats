@@ -34,8 +34,14 @@ const KNOWN = {
     'fontdrvhost.exe', 'csrss.exe', 'svchost.exe', 'onedrive.exe', 'msedgewebview2.exe', 'crashpad_handler.exe',
     'gamebar.exe', 'gamebarftserver.exe', 'widgetservice.exe', 'nvcontainer.exe', 'rtkauduservice64.exe', 'igfxem.exe',
     'cmd.exe', 'werfault.exe', 'audiodg.exe', 'ngciso.exe', 'filecoauth.exe', 'microsoft.sharepoint.exe',
+    'cef_server.exe', 'dfssearchservice.exe', 'hwmdccenter.exe', 'onedrive.sync.service.exe', 'fsnotifier.exe',
+    'fsnotifier64.exe', 'node.exe', 'java.exe', 'openvpn-gui.exe', 'lightshot.exe', 'pc-agent.exe', 'everything.exe',
   ],
 };
+
+// Фоновые процессы без окна: службы, помощники, обновлялки, значки в трее.
+// Их можно вернуть в отчёт, поменяв категорию на странице «Программы».
+const BACKGROUND = /(service|svc|helper|updater|update|crashpad|crashhandler|crash_handler|broker|daemon|agent|notifier|watcher|tray|server|launcherhelper|monitor|sync|webview|renderer|gpu-process)[^\\]*\.exe$|^(java|node|cmd|powershell|pwsh|conhost)\.exe$/i;
 
 const BY_EXE = new Map(Object.entries(KNOWN).flatMap(([cat, list]) => list.map((exe) => [exe, cat])));
 
@@ -45,6 +51,7 @@ export function defaultCategory(exe, path) {
   if (known) return known;
   // всё из папки Windows — системное, кроме того, что явно перечислено выше
   if (path && /^[a-z]:\\windows\\/i.test(path)) return 'system';
+  if (BACKGROUND.test(exe)) return 'system';
   return 'other';
 }
 

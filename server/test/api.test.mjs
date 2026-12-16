@@ -127,3 +127,18 @@ test('правила проверяются', async () => {
   assert.equal(r.status, 201);
   assert.equal((await t.call('DELETE', `/api/rules/${r.body.id}`)).status, 200);
 });
+
+test('первый снимок после установки агента не считает время до него', async (ctx) => {
+  ctx.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-16T13:00:00+03:00') });
+  const t = setup();
+  const dev = await pairDevice(t);
+  const auth = { Authorization: `Bearer ${dev.token}` };
+  // браузер запущен в 08:00, агент поставили в 12:45
+  let seq = 0;
+  for (const hhmm of ['12:50', '12:55']) {
+    const programs = [['chrome.exe', msk('08:00'), 'Google Chrome'], ['OneDrive.Sync.Service.exe', msk('08:00')]];
+    await t.call('POST', '/api/v1/snapshots', snapshot(dev.device_id, ++seq, msk(hhmm), programs), auth);
+  }
+  const r = (await t.call('GET', `/api/devices/${dev.device_id}/report?day=2026-12-16`)).body;
+  assert.deepEqual(r.apps.map((a) => [a.id, a.minutes]), [['chrome.exe', 10]]);
+});

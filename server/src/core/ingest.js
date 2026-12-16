@@ -9,6 +9,8 @@ import { toUtc, fromUtc, localDay } from './time.js';
 export const PROTOCOL = 1;
 /** Программа считается закрытой, если её нет в двух снимках подряд (10 минут + запас). */
 export const SESSION_GAP_MS = 11 * 60000;
+/** Первый снимок устройства покрывает один интервал агента. */
+const FIRST_SNAPSHOT_MS = 5 * 60000;
 const MAX_AGE_MS = 8 * 24 * 3600000; // буфер агента хранит снимки до 7 дней
 const MAX_FUTURE_MS = 10 * 60000;
 
@@ -82,7 +84,6 @@ export function updateSessions({ deviceId, collectedMs, prevMs, groups, open }) 
     const cur = latest.get(s.app_id);
     if (!cur || s.started_at > cur.started_at) latest.set(s.app_id, s);
   }
-  const deviceWasOnline = prevMs != null && collectedMs - prevMs <= SESSION_GAP_MS;
   const changed = [];
   for (const g of groups) {
     const s = latest.get(g.id);
@@ -96,10 +97,11 @@ export function updateSessions({ deviceId, collectedMs, prevMs, groups, open }) 
       });
       continue;
     }
-    let start = g.started ?? collectedMs;
-    // программы не было в прошлом снимке — значит, запущена после него
-    if (deviceWasOnline) start = Math.max(start, prevMs);
-    start = Math.min(Math.max(start, collectedMs - 24 * 3600000), collectedMs);
+    // Программы не было в прошлом снимке — значит, запущена после него. Если прошлого снимка
+    // нет (первый снимок после установки агента), считаем не дальше одного интервала назад:
+    // время запуска процесса не говорит, сколько им пользовались до появления агента.
+    const floor = prevMs ?? collectedMs - FIRST_SNAPSHOT_MS;
+    const start = Math.min(Math.max(g.started ?? collectedMs, floor), collectedMs);
     changed.push({ device_id: deviceId, app_id: g.id, started_at: toUtc(start), last_seen_at: toUtc(collectedMs), win_user: g.user, foreground_minutes: 0 });
   }
   return changed;
@@ -129,8 +131,12 @@ export async function ingestSnapshot(store, device, body, { now = Date.now(), tz
     const a = known.get(g.id);
     if (!a) {
       await store.upsertApp({ id: g.id, product: g.product, category: defaultCategory(g.id, g.path), path: g.path, first_seen_at: collected });
-    } else if ((!a.product && g.product) || (!a.path && g.path)) {
-      await store.upsertApp({ ...a, product: a.product || g.product, path: a.path || g.path });
+    } else {
+      const product = a.product || g.product;
+      const path = a.path || g.path;
+      // «Другое» — категория по умолчанию: если список системных пополнился, программа уходит туда
+      const category = a.category === 'other' && defaultCategory(g.id, path) === 'system' ? 'system' : a.category;
+      if (product !== a.product || path !== a.path || category !== a.category) await store.upsertApp({ ...a, product, path, category });
     }
   }
 
