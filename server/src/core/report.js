@@ -54,6 +54,8 @@ export function computeReport({ device, day, tz, sessions, apps, rules, snapshot
     }
     if (s.last_title) titleByApp.set(s.app_id, s.last_title);
   }
+  // помощник присылает активное окно в этот день (даже если минут ещё нет — первый снимок после запуска)
+  if (device.activity_at && fromUtc(device.activity_at) >= bounds.start && fromUtc(device.activity_at) < bounds.end) hasActivity = true;
   const category = (id) => appsById.get(id)?.category || 'other';
   const visibleIds = [...byApp.keys()].filter((id) => category(id) !== 'system');
 

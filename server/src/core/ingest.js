@@ -152,12 +152,12 @@ export async function ingestSnapshot(store, device, body, { now = Date.now(), tz
   for (const g of groups) {
     const a = known.get(g.id);
     if (!a) {
-      await store.upsertApp({ id: g.id, product: g.product, category: defaultCategory(g.id, g.path), path: g.path, first_seen_at: collected });
+      await store.upsertApp({ id: g.id, product: g.product, category: defaultCategory(g.id, g.path, g.product), path: g.path, first_seen_at: collected });
     } else {
       const product = a.product || g.product;
       const path = a.path || g.path;
       // «Другое» — категория по умолчанию: если список системных пополнился, программа уходит туда
-      const category = a.category === 'other' && defaultCategory(g.id, path) === 'system' ? 'system' : a.category;
+      const category = a.category === 'other' && defaultCategory(g.id, path, product) === 'system' ? 'system' : a.category;
       if (product !== a.product || path !== a.path || category !== a.category) await store.upsertApp({ ...a, product, path, category });
     }
   }

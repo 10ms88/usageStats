@@ -170,7 +170,7 @@ async function reportView() {
     used.length ? h('div.bars', used.map(appRow)) : h('p.muted', 'За этот день данных нет.'),
     idle.length ? h('details', { style: 'margin-top:10px' }, h('summary.muted.small', `Были открыты, но не использовались: ${idle.length}`),
       h('div.small.muted', { style: 'margin-top:6px' }, idle.map((a) => `${a.product} (${formatMinutes(a.open_minutes)})`).join(', '))) : null,
-    !r.has_activity ? h('p.small.muted', 'Активное время появится после обновления агента до версии 0.2.0.') : null);
+    !r.has_activity ? h('p.small.muted', device.has_helper ? 'В этот день активное окно не приходило.' : 'Активное окно не приходит: нужен агент 0.2.0 или новее и вошедший в Windows пользователь.') : null);
 
   const cats = r.categories.length
     ? h('div.card', h('h2', 'По категориям'), h('div.bars', r.categories.map((c) => h('div.bar-row', h('span.bar-name', c.label), h('div.bar', h('i', { style: `width:${(c.minutes / max) * 100}%` })), h('span.bar-val', formatMinutes(c.minutes))))))

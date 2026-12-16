@@ -179,3 +179,15 @@ test('активное окно: активное время, лимиты по 
   assert.equal(devs[0].active_title, 'Minecraft 1.21');
   assert.equal(devs[0].has_helper, true);
 });
+
+test('первый снимок с помощником: режим активного времени включается сразу', async (ctx) => {
+  ctx.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-16T16:14:00+03:00') });
+  const t = setup();
+  const dev = await pairDevice(t);
+  const snap = snapshot(dev.device_id, 1, msk('16:13'), [['opera.exe', msk('16:00'), 'Opera Internet Browser'], ['opera_crashreporter.exe', msk('16:00'), 'Opera crash-reporter']]);
+  snap.processes[0].foreground = true; // окно активно, но секунд ещё нет: помощник только что запущен
+  await t.call('POST', '/api/v1/snapshots', snap, { Authorization: `Bearer ${dev.token}` });
+  const r = (await t.call('GET', `/api/devices/${dev.device_id}/report?day=2026-12-16`)).body;
+  assert.equal(r.has_activity, true);
+  assert.deepEqual(r.apps.map((a) => a.id), ['opera.exe']); // crash-reporter — системный
+});

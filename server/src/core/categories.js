@@ -42,14 +42,18 @@ const KNOWN = {
 
 // Фоновые процессы без окна: службы, помощники, обновлялки, значки в трее.
 // Их можно вернуть в отчёт, поменяв категорию на странице «Программы».
-const BACKGROUND = /(service|svc|helper|updater|update|crashpad|crashhandler|crash_handler|broker|daemon|agent|notifier|watcher|tray|server|launcherhelper|monitor|sync|webview|renderer|gpu-process|proxy|engine|runtime|setup|installer)[^\\]*\.exe$|\.tmp$|^(java|node|cmd|powershell|pwsh|conhost)\.exe$/i;
+const BACKGROUND = /(service|svc|helper|updater|update|crashpad|crashhandler|crash_handler|crashreporter|crash_reporter|assistant|notify|subprocess|broker|daemon|agent|notifier|watcher|tray|server|launcherhelper|monitor|sync|webview|renderer|gpu-process|proxy|engine|runtime|setup|installer)[^\\]*\.exe$|\.tmp$|^(java|node|cmd|powershell|pwsh|conhost)\.exe$/i;
+
+// То же по описанию из ресурсов exe («WPS Office service program», «Opera crash-reporter» …).
+const BACKGROUND_PRODUCT = /\b(service|crash|assistant|subprocess|helper|updater|update|virtualization|notification|tray|daemon|runtime|host process)\b/i;
 
 const BY_EXE = new Map(Object.entries(KNOWN).flatMap(([cat, list]) => list.map((exe) => [exe, cat])));
 
 /** Категория по умолчанию для новой программы. */
-export function defaultCategory(exe, path) {
+export function defaultCategory(exe, path, product) {
   const known = BY_EXE.get(exe);
   if (known) return known;
+  if (product && BACKGROUND_PRODUCT.test(product)) return 'system';
   // всё из папки Windows — системное, кроме того, что явно перечислено выше
   if (path && /^[a-z]:\\windows\\/i.test(path)) return 'system';
   if (BACKGROUND.test(exe)) return 'system';
