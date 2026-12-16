@@ -69,7 +69,8 @@ const errorBox = (e) => h('div.card.error', e.message || String(e));
 const loading = () => h('div.card.muted', 'Загрузка…');
 
 function show(...nodes) {
-  $app.replaceChildren(...nodes);
+  // null — необязательные блоки (например, выбор компьютера, когда он один)
+  $app.replaceChildren(...nodes.filter((n) => n != null && n !== false));
 }
 
 // ---------- вход ----------
