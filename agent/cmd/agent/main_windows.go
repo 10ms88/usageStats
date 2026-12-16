@@ -8,6 +8,8 @@
 //	usagestats.exe once                                                      показать снимок, ничего не отправляя
 //	usagestats.exe run                                                       запуск в консоли (служба запускает его сама)
 //	usagestats.exe helper                                                    помощник в сеансе пользователя (запускает служба)
+//	usagestats.exe version                                                   версия агента
+//	usagestats.exe restart-service                                           перезапуск службы после автообновления (запускает служба)
 package main
 
 import (
@@ -29,7 +31,7 @@ import (
 )
 
 // Version подставляется при сборке: -ldflags "-X main.Version=0.1.0".
-var Version = "0.3.0"
+var Version = "0.4.0"
 
 const (
 	serviceName    = "UsageStats"
@@ -85,6 +87,10 @@ func main() {
 		err = once()
 	case "run":
 		err = runConsole()
+	case "version":
+		fmt.Println(Version)
+	case "restart-service":
+		err = restartService()
 	case "helper":
 		// служба читает вывод помощника; при остановке службы запись падает и помощник завершается
 		err = activity.RunHelper(os.Stdout)
@@ -129,6 +135,8 @@ func newRunner(dir string, logf *rotatingLog) (*runner.Runner, error) {
 
 // ---------- служба ----------
 
+const pbtAPMSuspend = 4 // PBT_APMSUSPEND: система уходит в сон
+
 type service struct{}
 
 func (service) Execute(_ []string, req <-chan svc.ChangeRequest, st chan<- svc.Status) (bool, uint32) {
@@ -141,6 +149,11 @@ func (service) Execute(_ []string, req <-chan svc.ChangeRequest, st chan<- svc.S
 		logf.Logger().Printf("запуск невозможен: %v", err)
 		return true, 1
 	}
+	started := time.Now()
+	r.Health = healthFunc(started)
+	client := r.Sender.(*sender.Client)
+	updater := newUpdater(dir, client, r.Log)
+	r.AfterFlush = func(ctx context.Context) { updater.Check(ctx, client.Update) }
 	ctx, cancel := context.WithCancel(context.Background())
 	if exe, err := os.Executable(); err == nil {
 		tracker := activity.NewTracker()
@@ -154,13 +167,31 @@ func (service) Execute(_ []string, req <-chan svc.ChangeRequest, st chan<- svc.S
 		r.Run(ctx)
 	}()
 	logf.Logger().Printf("служба запущена, версия %s, интервал %s", Version, r.Config.Interval())
-	st <- svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptShutdown}
+	accepts := svc.AcceptStop | svc.AcceptShutdown | svc.AcceptPreShutdown | svc.AcceptPowerEvent
+	st <- svc.Status{State: svc.Running, Accepts: accepts}
 	for c := range req {
 		switch c.Cmd {
 		case svc.Interrogate:
 			st <- c.CurrentStatus
-		case svc.Stop, svc.Shutdown:
+		case svc.PowerEvent:
+			// компьютер засыпает: успеваем сказать об этом за пару секунд, не задерживая сон
+			if c.EventType == pbtAPMSuspend {
+				go goodbye(client, "sleep", 2*time.Second, r.Log)
+			}
+		case svc.Stop, svc.Shutdown, svc.PreShutdown:
 			st <- svc.Status{State: svc.StopPending}
+			reason := "shutdown"
+			if c.Cmd == svc.Stop {
+				reason = takeStopReason(dir)
+				if reason == "" {
+					reason = "stop"
+				}
+			}
+			// об удалении уже сообщила команда uninstall
+			if reason != "uninstall" {
+				goodbye(client, reason, 5*time.Second, r.Log)
+			}
+			logf.Logger().Printf("остановка службы: %s", reason)
 			cancel()
 			select {
 			case <-done:

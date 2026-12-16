@@ -7,6 +7,8 @@
 //   PARENT_PASSWORD, SESSION_SECRET
 //   REPORT_TZ              часовой пояс отчётов (по умолчанию Europe/Moscow)
 //   BACKUP_BUCKET          бакет Object Storage для ночных резервных копий (вызов по таймеру)
+//                          и сборок агента (agent/usagestats-<версия>.exe)
+//   AGENT_VERSION, AGENT_SHA256, AGENT_SIZE  последняя сборка агента для автообновления
 
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -50,6 +52,15 @@ class FunctionTokenProvider extends CredentialsProvider {
 }
 
 const tokens = new FunctionTokenProvider();
+
+/** Кусок сборки агента из бакета (запрос Range). */
+async function readAgentChunk(key, offset, length) {
+  const res = await fetch(`https://storage.yandexcloud.net/${process.env.BACKUP_BUCKET}/${key}`, {
+    headers: { 'X-YaCloud-SubjectToken': await tokens.getToken(), Range: `bytes=${offset}-${offset + length - 1}` },
+  });
+  if (!res.ok) throw new Error(`Object Storage ответил ${res.status}: ${await res.text()}`);
+  return new Uint8Array(await res.arrayBuffer());
+}
 let appPromise = null;
 
 function getApp() {
@@ -57,7 +68,7 @@ function getApp() {
     // YDB_ANONYMOUS_CREDENTIALS=1 — только для локальной проверки бандла с локальной YDB
     const credentialsProvider = process.env.YDB_ANONYMOUS_CREDENTIALS === '1' ? undefined : tokens;
     const store = await createYdbStore({ connectionString: process.env.YDB_CONNECTION_STRING, credentialsProvider });
-    return { store, app: createApp({ store, config: process.env, publicDir: join(here, 'public') }) };
+    return { store, app: createApp({ store, config: process.env, publicDir: join(here, 'public'), agentFile: readAgentChunk }) };
   })().catch((e) => {
     appPromise = null; // не кэшируем неудачную инициализацию
     throw e;

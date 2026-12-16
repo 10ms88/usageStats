@@ -3,9 +3,9 @@ import { createApi } from '../src/core/api.js';
 
 export const config = { PARENT_PASSWORD: 'parent-pass-1', SESSION_SECRET: 'test-secret-0123456789', REPORT_TZ: 'Europe/Moscow' };
 
-export function setup() {
+export function setup({ extraConfig = {}, agentFile } = {}) {
   const store = createMemoryStore();
-  const api = createApi({ store, config });
+  const api = createApi({ store, config: { ...config, ...extraConfig }, agentFile });
   let cookie = '';
   const call = async (method, path, body, headers = {}) => {
     const res = await api(
@@ -17,6 +17,7 @@ export function setup() {
     );
     const set = res.headers.get('set-cookie');
     if (set) cookie = set.split(';')[0];
+    if ((res.headers.get('content-type') || '').startsWith('application/octet-stream')) return { status: res.status, bytes: new Uint8Array(await res.arrayBuffer()) };
     return { status: res.status, body: await res.json() };
   };
   return { store, api, call, logout: () => (cookie = '') };

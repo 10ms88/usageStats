@@ -131,3 +131,19 @@ func TestActivityGoesIntoSnapshot(t *testing.T) {
 		t.Fatalf("%+v", p)
 	}
 }
+
+func TestBuildHealth(t *testing.T) {
+	r := newRunner(t, &fakeSender{})
+	boot := time.Date(2026, 12, 16, 8, 0, 0, 0, time.UTC)
+	r.Health = func() Health { return Health{BootAt: boot, StartedAt: boot.Add(time.Minute), SuspendedSeconds: 42} }
+	res, _ := r.Collect()
+	body, err := r.Build(res, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s Snapshot
+	_ = json.Unmarshal(body, &s)
+	if s.BootAt != "2026-12-16T08:00:00Z" || s.AgentStartedAt != "2026-12-16T08:01:00Z" || s.SuspendedSeconds != 42 {
+		t.Fatalf("здоровье: %+v", s)
+	}
+}

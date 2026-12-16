@@ -59,3 +59,5 @@ code.cmd { display: block; padding: 10px; border-radius: 8px; background: var(--
 .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bar-name { min-width: 0; }
 details summary { cursor: pointer; }
+
+.danger-text { color: var(--danger); }

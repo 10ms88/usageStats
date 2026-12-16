@@ -50,6 +50,26 @@ function formatMinutes(min) {
 }
 
 const fromUtc = (s) => new Date(s.replace(' ', 'T') + 'Z');
+/** Состояние компьютера одной фразой и признак тревоги. */
+function statusText(d) {
+  const st = d.status || { state: d.online ? 'online' : 'silent' };
+  const at = st.since ? new Date(fromUtc(st.since)).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+  return {
+    online: 'на связи',
+    new: 'ещё не присылал данных',
+    off: `выключен с ${at}`,
+    sleep: `спит с ${at}`,
+    updating: `обновляется с ${at}`,
+    stopped: `службу Usage Stats остановили в ${at}`,
+    removed: `Usage Stats удалили в ${at}`,
+    silent: `молчит, последние данные ${ago(st.since || d.last_seen_at)}. Возможно, компьютер выключили из розетки, пропал интернет или программу остановили`,
+  }[st.state] ?? `был на связи: ${ago(d.last_seen_at)}`;
+}
+
+function statusBanner(d) {
+  return d.status?.alarm ? h('div.alert', `${d.name}: ${statusText(d)}`) : null;
+}
+
 function ago(s) {
   if (!s) return 'ещё не выходил на связь';
   const min = Math.round((Date.now() - fromUtc(s)) / 60000);
@@ -107,7 +127,7 @@ function deviceChips(onChange) {
   return h(
     'div.chips',
     state.devices.map((d) =>
-      h(`button.chip${d.id === state.deviceId ? '.active' : ''}`, { onclick: () => ((state.deviceId = d.id), localStorage.setItem('deviceId', d.id), onChange()) }, d.name),
+      h(`button.chip${d.id === state.deviceId ? '.active' : ''}`, { onclick: () => ((state.deviceId = d.id), localStorage.setItem('deviceId', d.id), onChange()) }, d.status?.alarm ? '⚠ ' : '', d.name),
     ),
   );
 }
@@ -144,18 +164,19 @@ async function reportView() {
 
   const header = h(
     'div.card',
-    h('div.row.spread', h('div', h('b', device.name), ' ', h('span.small.muted', h(`span.dot${device.online ? '.on' : ''}`), device.online ? 'на связи' : `был на связи: ${ago(device.last_seen_at)}`)),
+    statusBanner(device),
+    h('div.row.spread', h('div', h('b', device.name), ' ', h('span.small.muted', h(`span.dot${device.online ? '.on' : ''}`), statusText(device))),
       h('div.row', h('button', { onclick: () => go(-1), 'aria-label': 'Предыдущий день' }, '‹'), h('span', dayLabel), h('button', { onclick: () => go(1), disabled: isToday, 'aria-label': 'Следующий день' }, '›'))),
     device.active_app && isToday ? h('div.now', h('span.muted.small', 'Сейчас: '), h('b', device.active_app), device.active_title ? h('span.muted', ` — ${device.active_title}`) : null) : null,
     h('div.stats', { style: 'margin-top:12px' },
       h('div.stat', h('span.muted.small', 'Компьютер включён'), h('b', r.online ? formatMinutes(r.online.minutes) : '—'), r.online ? h('span.small.muted', `${r.online.from}–${r.online.to}`) : null),
       r.has_activity ? h('div.stat', h('span.muted.small', 'Активно за компьютером'), h('b', formatMinutes(r.active_minutes))) : null,
       h('div.stat', h('span.muted.small', 'Программ'), h('b', r.apps.length)),
-      h('div.stat', h('span.muted.small', 'Нарушений'), h('b', r.alerts.length))),
+      h('div.stat', h('span.muted.small', 'Тревог'), h('b', r.alerts.length))),
   );
 
   const alerts = h('div.card', h('h2', 'Тревоги'),
-    r.alerts.length ? r.alerts.map((a) => h('div.alert', `${new Date(fromUtc(a.created_at)).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })} — ${a.message}`)) : h('div.alerts-empty', 'Нарушений нет'));
+    r.alerts.length ? r.alerts.map((a) => h('div.alert', `${new Date(fromUtc(a.created_at)).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })} — ${a.message}`)) : h('div.alerts-empty', 'Тревог нет'));
 
   const max = Math.max(1, ...r.apps.map((a) => Math.max(a.minutes, a.limit_minutes ?? 0)));
   // с данными об активном окне сначала то, чем пользовались; открытые в фоне — отдельно и свёрнуто
@@ -288,7 +309,8 @@ async function devicesView() {
     state.devices.length
       ? h('table', h('tbody', state.devices.map((d) => h('tr',
           h('td', h('div', h(`span.dot${d.online ? '.on' : ''}`), d.name),
-            h('div.small.muted', `агент ${d.agent_version || '—'}, на связи: ${ago(d.last_seen_at)}, активное окно: ${d.has_helper ? 'видно' : 'нет данных'}`)),
+            h(`div.small${d.status?.alarm ? '.danger-text' : '.muted'}`, statusText(d)),
+            h('div.small.muted', `агент ${d.agent_version || '—'}, последние данные: ${ago(d.last_seen_at)}, активное окно: ${d.has_helper ? 'видно' : 'нет данных'}`)),
           h('td', { style: 'text-align:right' },
             h('button', { onclick: async () => { const name = prompt('Название компьютера', d.name); if (name) { await api('PATCH', `/api/devices/${d.id}`, { name }); devicesView(); } } }, 'Переименовать'), ' ',
             h('button.danger', { onclick: async () => { if (confirm(`Удалить «${d.name}» и всю его историю?`)) { await api('DELETE', `/api/devices/${d.id}`); devicesView(); } } }, 'Удалить'))))))

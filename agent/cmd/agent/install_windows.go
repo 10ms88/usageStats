@@ -71,6 +71,7 @@ func install(server, code string) error {
 
 	// останавливаем старую службу, чтобы можно было заменить exe
 	if s, err := m.OpenService(serviceName); err == nil {
+		setStopReason(dir, "update")
 		stopService(s)
 		s.Close()
 	}
@@ -126,6 +127,9 @@ func uninstall(purge bool) error {
 	defer m.Disconnect()
 	s, err := m.OpenService(serviceName)
 	if err == nil {
+		// родитель узнает об удалении сразу, а служба при остановке не сообщит «остановили вручную»
+		goodbyeFromConfig("uninstall")
+		setStopReason(config.Dir(), "uninstall")
 		stopService(s)
 		if err := s.Delete(); err != nil {
 			s.Close()

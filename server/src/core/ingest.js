@@ -5,6 +5,7 @@ import { HttpError } from './http.js';
 import { defaultCategory } from './categories.js';
 import { buildReport, alertMessage } from './report.js';
 import { toUtc, fromUtc, localDay } from './time.js';
+import { classifyGap, gapAlert, readHealth, writeHealth } from './health.js';
 
 export const PROTOCOL = 1;
 /** Программа считается закрытой, если её нет в двух снимках подряд (10 минут + запас). */
@@ -52,7 +53,16 @@ export function parseSnapshot(body, deviceId, nowMs) {
     if (p.window_title) out.window_title = p.window_title;
     return out;
   });
-  return { protocol: PROTOCOL, device_id: deviceId, agent_version: body.agent_version, collected_at: body.collected_at, collectedMs: collected, seq: body.seq, sessions, processes };
+  // здоровье агента (0.4.0+): загрузка Windows, время во сне, запуск службы
+  let health = null;
+  if (body.boot_at != null) {
+    const suspended = body.suspended_seconds ?? 0;
+    if (!time(body.boot_at) || !time(body.agent_started_at) || !int(suspended)) bad('boot_at / agent_started_at / suspended_seconds');
+    health = { boot_at: body.boot_at, agent_started_at: body.agent_started_at, suspended_seconds: suspended };
+  }
+  const out = { protocol: PROTOCOL, device_id: deviceId, agent_version: body.agent_version, collected_at: body.collected_at, collectedMs: collected, seq: body.seq, sessions, processes };
+  if (health) Object.assign(out, health);
+  return out;
 }
 
 /** Группирует процессы по программе (имя exe в нижнем регистре). */
@@ -131,6 +141,7 @@ export async function ingestSnapshot(store, device, body, { now = Date.now(), tz
 
   const collected = toUtc(snap.collectedMs);
   const { collectedMs, ...payload } = snap;
+  snap.health = snap.boot_at ? { boot_at: snap.boot_at, agent_started_at: snap.agent_started_at, suspended_seconds: snap.suspended_seconds } : null;
   await store.insertSnapshot({ device_id: device.id, seq: snap.seq, collected_at: collected, received_at: toUtc(now), payload: JSON.stringify(payload) });
 
   const prevMs = device.last_snapshot_at ? fromUtc(device.last_snapshot_at) : null;
@@ -141,6 +152,12 @@ export async function ingestSnapshot(store, device, body, { now = Date.now(), tz
     return { status: 'stale' };
   }
   updated.last_snapshot_at = collected;
+
+  // пропуск в снимках: выключение и сон — норма, остановка службы при работающем компьютере — тревога
+  const prevHealth = readHealth(device);
+  const gap = classifyGap({ prev: prevHealth, prevMs, snap, collectedMs, tz });
+  if (gap) await store.insertAlert(gapAlert(device.id, gap, prevMs, collectedMs, tz));
+  if (snap.health) Object.assign(updated, writeHealth(updated, { ...prevHealth, ...snap.health }));
 
   const groups = groupApps(snap);
   // активное окно прямо сейчас (есть, только если работает помощник в сеансе пользователя)

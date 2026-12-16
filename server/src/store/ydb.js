@@ -27,6 +27,7 @@ export const SCHEMA = [
     active_app Utf8,
     active_title Utf8,
     activity_at Utf8,
+    health Utf8,
     PRIMARY KEY (id),
     INDEX idx_token GLOBAL ON (token_hash)
   )`,
@@ -106,6 +107,8 @@ export const MIGRATIONS = [
   ['devices', 'activity_at', 'ALTER TABLE devices ADD COLUMN activity_at Utf8'],
   ['app_sessions', 'active_seconds', 'ALTER TABLE app_sessions ADD COLUMN active_seconds Int32'],
   ['app_sessions', 'last_title', 'ALTER TABLE app_sessions ADD COLUMN last_title Utf8'],
+  // здоровье агента: загрузка Windows, сон, прощание (агент 0.4.0)
+  ['devices', 'health', 'ALTER TABLE devices ADD COLUMN health Utf8'],
 ];
 
 // ---------- значения ----------
@@ -177,10 +180,10 @@ export async function createYdbStore({ connectionString, credentialsProvider }) 
     },
     async upsertDevice(d) {
       await sql`UPSERT INTO devices (id, name, token_hash, created_at, last_seen_at, last_snapshot_at, last_seq, agent_version,
-          active_app, active_title, activity_at)
+          active_app, active_title, activity_at, health)
         VALUES (${txt(d.id)}, ${txt(d.name)}, ${txt(d.token_hash)}, ${txt(d.created_at)}, ${optTxt(d.last_seen_at)},
                 ${optTxt(d.last_snapshot_at)}, ${i64(d.last_seq ?? 0)}, ${optTxt(d.agent_version)},
-                ${optTxt(d.active_app)}, ${optTxt(d.active_title)}, ${optTxt(d.activity_at)})`;
+                ${optTxt(d.active_app)}, ${optTxt(d.active_title)}, ${optTxt(d.activity_at)}, ${optTxt(d.health)})`;
     },
     async deleteDevice(id) {
       const d = txt(id);

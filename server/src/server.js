@@ -35,7 +35,11 @@ if (process.env.YDB_CONNECTION_STRING) {
   console.log('Хранилище: в памяти');
 }
 
-const app = createApp({ store, config: process.env, publicDir: join(root, 'public') });
+// AGENT_FILE — путь к сборке агента для проверки автообновления локально
+const agentFile = process.env.AGENT_FILE
+  ? async (key, offset, length) => readFileSync(process.env.AGENT_FILE).subarray(offset, offset + length)
+  : undefined;
+const app = createApp({ store, config: process.env, publicDir: join(root, 'public'), agentFile });
 const port = Number(process.env.PORT || 8788);
 
 createServer(async (req, res) => {

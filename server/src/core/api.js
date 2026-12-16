@@ -11,6 +11,8 @@ import { CATEGORIES, isCategory } from './categories.js';
 import { exportBackup } from './backup.js';
 import { toUtc, fromUtc, localDay, dayBounds, isDay, isHHMM } from './time.js';
 import { RateLimiter, clientIp } from './ratelimit.js';
+import { deviceStatus, recordGoodbye } from './health.js';
+import { agentRelease, updateFor, CHUNK } from './update.js';
 
 export const DEFAULT_TZ = 'Europe/Moscow';
 export const newId = () => Date.now() * 1000 + Math.floor(Math.random() * 1000);
@@ -68,6 +70,7 @@ function deviceView(d, now, appsById = new Map()) {
     active_app: online && d.active_app ? appsById.get(d.active_app)?.product || d.active_app : null,
     active_title: online ? d.active_title ?? null : null,
     has_helper: !!d.activity_at,
+    status: deviceStatus(d, now),
   };
 }
 
@@ -107,7 +110,7 @@ function match(pattern, path) {
   return params;
 }
 
-async function handleApi(request, { store, config, limits }) {
+async function handleApi(request, { store, config, limits, agentFile }) {
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/+$/, '');
   const method = request.method;
@@ -123,7 +126,25 @@ async function handleApi(request, { store, config, limits }) {
     const device = await counted(limits.token, ip, () => deviceFromRequest(store, request));
     const body = await readBody(request);
     const result = await ingestSnapshot(store, device, body, { now, tz });
-    return json(result, 202);
+    const update = typeof body.agent_version === 'string' ? updateFor(config, body.agent_version) : null;
+    return json(update ? { ...result, update } : result, 202);
+  }
+  if (path === '/api/v1/goodbye' && method === 'POST') {
+    const device = await counted(limits.token, ip, () => deviceFromRequest(store, request));
+    const body = await readBody(request);
+    await recordGoodbye(store, device, body.reason, now, tz);
+    return json({ ok: true });
+  }
+  if (path === '/api/v1/agent/download' && method === 'GET') {
+    await counted(limits.token, ip, () => deviceFromRequest(store, request));
+    const release = agentRelease(config);
+    if (!release || !agentFile || url.searchParams.get('version') !== release.version) throw new HttpError(404, 'Такой версии агента нет');
+    const offset = Number(url.searchParams.get('offset') ?? 0);
+    if (!Number.isSafeInteger(offset) || offset < 0 || offset >= release.size) throw new HttpError(400, 'Неверное смещение');
+    const length = Math.min(CHUNK, release.size - offset);
+    const bytes = await agentFile(release.key, offset, length);
+    if (!bytes || bytes.length !== length) throw new HttpError(502, 'Не удалось прочитать файл агента');
+    return new Response(bytes, { status: 200, headers: { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store' } });
   }
 
   // ---------- вход ----------
@@ -239,10 +260,11 @@ async function handleApi(request, { store, config, limits }) {
   throw new HttpError(404, 'Не найдено');
 }
 
-export function createApi({ store, config, limits = createLimits() }) {
+/** agentFile(key, offset, length) — кусок сборки агента из хранилища файлов (для автообновления). */
+export function createApi({ store, config, limits = createLimits(), agentFile }) {
   return async (request) => {
     try {
-      return await handleApi(request, { store, config, limits });
+      return await handleApi(request, { store, config, limits, agentFile });
     } catch (err) {
       if (err instanceof HttpError) return json({ error: err.message }, err.status);
       console.error(err);

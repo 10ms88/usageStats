@@ -6,7 +6,8 @@
 // Скрипт идемпотентный: создаёт недостающие ресурсы и обновляет существующие.
 //   1. сервисный аккаунт parents-control-sa (ydb.editor, functions.functionInvoker, storage.uploader)
 //   2. serverless YDB parents-control + схема таблиц
-//   3. бакет parents-control-backup-<каталог> для резервных копий
+//   3. бакет parents-control-backup-<каталог> для резервных копий и сборок агента
+//      (если есть Go, агент собирается заново и кладётся туда для автообновления)
 //   4. Cloud Function usage-stats (новая версия кода)
 //   5. таймер parents-control-nightly: копия данных и очистка старых снимков каждую ночь
 //   6. API Gateway parents-control (/ и /{proxy+} → функция)
@@ -16,6 +17,8 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { agentKey } from '../src/core/update.js';
 import { yc, ycFind, NAME, SA_NAME, FUNCTION_NAME, LEGACY_FUNCTION_NAME, connectCloudYdb } from './yc.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -58,7 +61,7 @@ step(`Сервисный аккаунт ${SA_NAME}`);
 let sa = ycFind(['iam', 'service-account', 'get', '--name', SA_NAME]);
 if (!sa) sa = yc(['iam', 'service-account', 'create', '--name', SA_NAME, '--description', 'parents-control: функция и API Gateway']);
 console.log('id:', sa.id);
-for (const role of ['ydb.editor', 'functions.functionInvoker', 'storage.uploader']) {
+for (const role of ['ydb.editor', 'functions.functionInvoker', 'storage.uploader', 'storage.viewer']) {
   try {
     yc(['resource-manager', 'folder', 'add-access-binding', folderId, '--role', role, '--subject', `serviceAccount:${sa.id}`], { json: false });
     console.log('роль выдана:', role);
@@ -110,6 +113,37 @@ else {
   console.log('создан (закрытый, доступ только по IAM)');
 }
 
+// ---------- сборка агента для автообновления ----------
+step('Сборка агента для автообновления');
+const agentDir = join(root, '..', 'agent');
+const agentExe = join(agentDir, 'bin', 'usagestats.exe');
+const agentEnv = {};
+try {
+  execFileSync('go', ['version'], { stdio: 'ignore' });
+  execFileSync('cmd', ['/c', 'build.cmd'], { cwd: agentDir, stdio: 'inherit' });
+} catch {
+  console.log('Go не найден или сборка не удалась: беру готовый agent\\bin\\usagestats.exe, если он есть');
+}
+let agentVersion = null;
+try {
+  agentVersion = execFileSync(agentExe, ['version'], { encoding: 'utf8' }).trim();
+} catch {
+  console.log('нет сборки агента 0.4.0+ — автообновление агента не включено');
+}
+if (/^\d+\.\d+\.\d+$/.test(agentVersion || '')) {
+  const bytes = readFileSync(agentExe);
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  const key = agentKey(agentVersion);
+  const res = await fetch(`https://storage.yandexcloud.net/${backupBucket}/${key}`, {
+    method: 'PUT',
+    headers: { 'X-YaCloud-SubjectToken': yc(['iam', 'create-token'], { json: false }), 'Content-Type': 'application/octet-stream' },
+    body: bytes,
+  });
+  if (!res.ok) throw new Error(`загрузка агента в Object Storage: ${res.status} ${await res.text()}`);
+  Object.assign(agentEnv, { AGENT_VERSION: agentVersion, AGENT_SHA256: sha256, AGENT_SIZE: String(bytes.length) });
+  console.log(`агент ${agentVersion}: ${key}, ${bytes.length} байт, sha256 ${sha256}`);
+}
+
 // ---------- сборка и функция ----------
 step('Сборка функции');
 execFileSync(process.execPath, [join(root, 'scripts', 'build-yandex.mjs')], { stdio: 'inherit' });
@@ -124,6 +158,7 @@ const env = {
   SESSION_SECRET: secrets.SESSION_SECRET,
   REPORT_TZ: reportTz,
   BACKUP_BUCKET: backupBucket,
+  ...agentEnv,
 };
 const version = yc([
   'serverless', 'function', 'version', 'create',

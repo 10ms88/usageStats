@@ -28,6 +28,17 @@ type Snapshot struct {
 	Seq          int64               `json:"seq"`
 	Sessions     []collector.Session `json:"sessions"`
 	Processes    []collector.Process `json:"processes"`
+	// здоровье (0.4.0): по ним сервер отличает выключение и сон от остановки службы
+	BootAt           string `json:"boot_at,omitempty"`
+	AgentStartedAt   string `json:"agent_started_at,omitempty"`
+	SuspendedSeconds int64  `json:"suspended_seconds,omitempty"`
+}
+
+// Health — время загрузки Windows, запуска агента и секунды во сне с загрузки.
+type Health struct {
+	BootAt           time.Time
+	StartedAt        time.Time
+	SuspendedSeconds int64
 }
 
 type Sender interface {
@@ -45,6 +56,10 @@ type Runner struct {
 	Activity func(now time.Time) map[uint32]activity.Usage
 	Log      *log.Logger
 	Now      func() time.Time
+	// Health — сведения о загрузке и сне (nil — не сообщать).
+	Health func() Health
+	// AfterFlush вызывается после каждой отправки очереди (проверка обновления).
+	AfterFlush func(ctx context.Context)
 
 	authWarned bool
 }
@@ -77,6 +92,9 @@ func (r *Runner) Tick(ctx context.Context) {
 	sent, err := r.Flush(ctx)
 	if err != nil {
 		r.Log.Printf("отправка: %v (отправлено %d, остальное уйдёт позже)", err, sent)
+	}
+	if r.AfterFlush != nil && ctx.Err() == nil {
+		r.AfterFlush(ctx)
 	}
 }
 
@@ -124,6 +142,12 @@ func (r *Runner) Build(res *collector.Result, seq int64) ([]byte, error) {
 		Seq:          seq,
 		Sessions:     res.Sessions,
 		Processes:    res.Processes,
+	}
+	if r.Health != nil {
+		h := r.Health()
+		s.BootAt = h.BootAt.Format(time.RFC3339)
+		s.AgentStartedAt = h.StartedAt.Format(time.RFC3339)
+		s.SuspendedSeconds = h.SuspendedSeconds
 	}
 	if s.Sessions == nil {
 		s.Sessions = []collector.Session{}
