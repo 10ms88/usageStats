@@ -120,7 +120,7 @@ const agentExe = join(agentDir, 'bin', 'usagestats.exe');
 const agentEnv = {};
 try {
   execFileSync('go', ['version'], { stdio: 'ignore' });
-  execFileSync('cmd', ['/c', 'build.cmd'], { cwd: agentDir, stdio: 'inherit' });
+  execFileSync('cmd', ['/c', join(agentDir, 'build.cmd')], { cwd: agentDir, stdio: 'inherit' });
 } catch {
   console.log('Go не найден или сборка не удалась: беру готовый agent\\bin\\usagestats.exe, если он есть');
 }
