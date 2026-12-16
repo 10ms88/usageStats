@@ -1,0 +1,51 @@
+// Категории программ по умолчанию. Родитель может поменять категорию на странице.
+// Ключ — имя exe в нижнем регистре.
+
+export const CATEGORIES = {
+  games: 'Игры',
+  browsers: 'Браузеры',
+  messengers: 'Общение',
+  video: 'Видео и музыка',
+  study: 'Учёба и работа',
+  other: 'Другое',
+  system: 'Системные (скрыты)',
+};
+
+const KNOWN = {
+  games: [
+    'minecraft.exe', 'minecraftlauncher.exe', 'minecraft.windows.exe', 'javaw.exe', 'robloxplayerbeta.exe', 'robloxstudiobeta.exe',
+    'steam.exe', 'epicgameslauncher.exe', 'fortniteclient-win64-shipping.exe', 'cs2.exe', 'dota2.exe', 'gta5.exe',
+    'valorant.exe', 'valorant-win64-shipping.exe', 'leagueclient.exe', 'league of legends.exe', 'genshinimpact.exe',
+    'brawlhalla.exe', 'terraria.exe', 'among us.exe', 'battle.net.exe', 'overwatch.exe', 'r5apex.exe', 'wot.exe',
+    'worldoftanks.exe', 'tlauncher.exe', 'standoff2.exe', 'rocketleague.exe',
+  ],
+  browsers: ['chrome.exe', 'msedge.exe', 'firefox.exe', 'opera.exe', 'browser.exe', 'brave.exe', 'vivaldi.exe', 'iexplore.exe', 'atom.exe'],
+  messengers: ['telegram.exe', 'discord.exe', 'whatsapp.exe', 'viber.exe', 'skype.exe', 'max.exe', 'zoom.exe', 'teams.exe', 'ms-teams.exe', 'vk messenger.exe'],
+  video: ['vlc.exe', 'spotify.exe', 'yandexmusic.exe', 'potplayermini64.exe', 'mpc-hc64.exe', 'obs64.exe', 'twitch.exe'],
+  study: [
+    'winword.exe', 'excel.exe', 'powerpnt.exe', 'onenote.exe', 'acrord32.exe', 'acrobat.exe', 'notepad.exe', 'code.exe',
+    'pycharm64.exe', 'idea64.exe', 'python.exe', 'pythonw.exe', 'soffice.bin', 'scalc.exe', 'swriter.exe', 'geogebra.exe',
+  ],
+  system: [
+    'explorer.exe', 'sihost.exe', 'taskhostw.exe', 'ctfmon.exe', 'runtimebroker.exe', 'searchhost.exe', 'searchapp.exe',
+    'startmenuexperiencehost.exe', 'shellexperiencehost.exe', 'textinputhost.exe', 'dllhost.exe', 'conhost.exe',
+    'smartscreen.exe', 'securityhealthsystray.exe', 'applicationframehost.exe', 'systemsettings.exe', 'widgets.exe',
+    'phoneexperiencehost.exe', 'lockapp.exe', 'useroobebroker.exe', 'backgroundtaskhost.exe', 'dwm.exe', 'winlogon.exe',
+    'fontdrvhost.exe', 'csrss.exe', 'svchost.exe', 'onedrive.exe', 'msedgewebview2.exe', 'crashpad_handler.exe',
+    'gamebar.exe', 'gamebarftserver.exe', 'widgetservice.exe', 'nvcontainer.exe', 'rtkauduservice64.exe', 'igfxem.exe',
+    'cmd.exe', 'werfault.exe', 'audiodg.exe', 'ngciso.exe', 'filecoauth.exe', 'microsoft.sharepoint.exe',
+  ],
+};
+
+const BY_EXE = new Map(Object.entries(KNOWN).flatMap(([cat, list]) => list.map((exe) => [exe, cat])));
+
+/** Категория по умолчанию для новой программы. */
+export function defaultCategory(exe, path) {
+  const known = BY_EXE.get(exe);
+  if (known) return known;
+  // всё из папки Windows — системное, кроме того, что явно перечислено выше
+  if (path && /^[a-z]:\\windows\\/i.test(path)) return 'system';
+  return 'other';
+}
+
+export const isCategory = (c) => Object.hasOwn(CATEGORIES, c);

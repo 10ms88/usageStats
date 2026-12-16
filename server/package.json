@@ -1,0 +1,24 @@
+{
+  "name": "parents-control-server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "ParentsControl: приём снимков процессов и отчёты для родителя. Yandex Cloud Functions + YDB",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test test/*.test.mjs",
+    "build:yandex": "node scripts/build-yandex.mjs",
+    "deploy:yandex": "node scripts/deploy-yandex.mjs",
+    "restore": "node scripts/restore-backup.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  },
+  "dependencies": {
+    "@ydbjs/auth": "^6.3.1",
+    "@ydbjs/core": "^6.3.1",
+    "@ydbjs/query": "^6.3.0",
+    "@ydbjs/value": "^6.0.8"
+  }
+}

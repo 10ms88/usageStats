@@ -1,0 +1,191 @@
+// Деплой в Yandex Cloud: npm run deploy:yandex   (по образцу scripts/deploy-yandex.mjs из costs)
+// Требуется: установленный и настроенный yc CLI (`yc init`), файл .env.production с секретами:
+//   PARENT_PASSWORD=...  пароль родителя для веб-страницы
+//   SESSION_SECRET=...   не короче 16 символов
+//   REPORT_TZ=...        необязательно, по умолчанию Europe/Moscow
+// Скрипт идемпотентный: создаёт недостающие ресурсы и обновляет существующие.
+//   1. сервисный аккаунт parents-control-sa (ydb.editor, functions.functionInvoker, storage.uploader)
+//   2. serverless YDB parents-control + схема таблиц
+//   3. бакет parents-control-backup-<каталог> для резервных копий
+//   4. Cloud Function parents-control (новая версия кода)
+//   5. таймер parents-control-nightly: копия данных и очистка старых снимков каждую ночь
+//   6. API Gateway parents-control (/ и /{proxy+} → функция)
+
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+import { yc, ycFind, NAME, SA_NAME, connectCloudYdb } from './yc.mjs';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const step = (s) => console.log(`\n▶ ${s}`);
+
+// ---------- секреты ----------
+const envFile = join(root, '.env.production');
+if (!existsSync(envFile)) {
+  console.error('Нет файла .env.production. Создайте его с PARENT_PASSWORD и SESSION_SECRET.');
+  process.exit(1);
+}
+const secrets = {};
+for (const line of readFileSync(envFile, 'utf8').split(/\r?\n/)) {
+  const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/);
+  if (m) secrets[m[1]] = m[2];
+}
+for (const k of ['PARENT_PASSWORD', 'SESSION_SECRET']) {
+  if (!secrets[k]) throw new Error(`В .env.production не задан ${k}`);
+  // yc передаёт переменные списком key=value через запятую
+  if (/[,"'\s]/.test(secrets[k])) throw new Error(`${k}: не используйте запятые, кавычки и пробелы`);
+}
+if (secrets.SESSION_SECRET.length < 16) throw new Error('SESSION_SECRET должен быть не короче 16 символов');
+if (secrets.PARENT_PASSWORD.length < 8) throw new Error('PARENT_PASSWORD должен быть не короче 8 символов');
+const reportTz = secrets.REPORT_TZ || 'Europe/Moscow';
+try {
+  new Intl.DateTimeFormat('ru', { timeZone: reportTz });
+} catch {
+  throw new Error(`REPORT_TZ: неизвестный часовой пояс ${reportTz}`);
+}
+
+// ---------- каталог ----------
+step('Каталог Yandex Cloud');
+const folderId = process.env.YC_FOLDER_ID || yc(['config', 'get', 'folder-id'], { json: false });
+if (!folderId) throw new Error('Не задан каталог: выполните `yc init` или задайте YC_FOLDER_ID');
+console.log('folder-id:', folderId);
+
+// ---------- сервисный аккаунт ----------
+step(`Сервисный аккаунт ${SA_NAME}`);
+let sa = ycFind(['iam', 'service-account', 'get', '--name', SA_NAME]);
+if (!sa) sa = yc(['iam', 'service-account', 'create', '--name', SA_NAME, '--description', 'parents-control: функция и API Gateway']);
+console.log('id:', sa.id);
+for (const role of ['ydb.editor', 'functions.functionInvoker', 'storage.uploader']) {
+  try {
+    yc(['resource-manager', 'folder', 'add-access-binding', folderId, '--role', role, '--subject', `serviceAccount:${sa.id}`], { json: false });
+    console.log('роль выдана:', role);
+  } catch (e) {
+    if (!/already|exists/i.test(e.stderr || '')) throw e;
+    console.log('роль уже есть:', role);
+  }
+}
+
+// ---------- YDB ----------
+step(`Serverless YDB ${NAME}`);
+let db = ycFind(['ydb', 'database', 'get', '--name', NAME]);
+if (!db) {
+  console.log('создаю (1–2 минуты)...');
+  db = yc(['ydb', 'database', 'create', '--name', NAME, '--serverless']);
+}
+// endpoint вида grpcs://host:2135/?database=/ru-central1/... → путь вместо параметра,
+// чтобы в переменной окружения не было «=» (yc разбирает список key=value)
+const ep = new URL(db.endpoint);
+const connectionString = `${ep.protocol}//${ep.host}${ep.searchParams.get('database') || ep.pathname}`;
+console.log('connection:', connectionString);
+
+step('Схема таблиц');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// только что созданная база несколько минут отвечает UNAVAILABLE — ждём и повторяем
+for (let attempt = 1; ; attempt++) {
+  let store;
+  try {
+    while (yc(['ydb', 'database', 'get', '--id', db.id]).status !== 'RUNNING') await sleep(5000);
+    store = await connectCloudYdb(connectionString);
+    await store.ensureSchema();
+    await store.close();
+    break;
+  } catch (e) {
+    await store?.close().catch(() => {});
+    if (attempt >= 20 || !/UNAVAILABLE|Unavailable|OVERLOADED/.test(String(e))) throw e;
+    console.log(`база ещё не готова, жду... (${attempt})`);
+    await sleep(15000);
+  }
+}
+console.log('таблицы на месте');
+
+// ---------- бакет для резервных копий ----------
+const backupBucket = `${NAME}-backup-${folderId}`;
+step(`Бакет резервных копий ${backupBucket}`);
+if (ycFind(['storage', 'bucket', 'get', '--name', backupBucket])) console.log('уже есть');
+else {
+  yc(['storage', 'bucket', 'create', '--name', backupBucket, '--default-storage-class', 'standard']);
+  console.log('создан (закрытый, доступ только по IAM)');
+}
+
+// ---------- сборка и функция ----------
+step('Сборка функции');
+execFileSync(process.execPath, [join(root, 'scripts', 'build-yandex.mjs')], { stdio: 'inherit' });
+
+step(`Cloud Function ${NAME}`);
+let fn = ycFind(['serverless', 'function', 'get', '--name', NAME]);
+if (!fn) fn = yc(['serverless', 'function', 'create', '--name', NAME]);
+console.log('id:', fn.id);
+const env = {
+  YDB_CONNECTION_STRING: connectionString,
+  PARENT_PASSWORD: secrets.PARENT_PASSWORD,
+  SESSION_SECRET: secrets.SESSION_SECRET,
+  REPORT_TZ: reportTz,
+  BACKUP_BUCKET: backupBucket,
+};
+const version = yc([
+  'serverless', 'function', 'version', 'create',
+  '--function-id', fn.id,
+  '--runtime', 'nodejs22',
+  '--entrypoint', 'index.handler',
+  '--memory', '256m',
+  '--execution-timeout', '30s',
+  '--service-account-id', sa.id,
+  '--source-path', join(root, 'dist', 'function'),
+  '--environment', Object.entries(env).map(([k, v]) => `${k}=${v}`).join(','),
+]);
+console.log('версия:', version.id);
+
+// ---------- ночной таймер ----------
+const TRIGGER = `${NAME}-nightly`;
+step(`Таймер ${TRIGGER} (каждый день в 03:00 по Москве)`);
+if (ycFind(['serverless', 'trigger', 'get', '--name', TRIGGER])) console.log('уже есть');
+else {
+  yc([
+    'serverless', 'trigger', 'create', 'timer',
+    '--name', TRIGGER,
+    '--cron-expression', '0 0 ? * * *', // 00:00 UTC
+    '--invoke-function-id', fn.id,
+    '--invoke-function-service-account-id', sa.id,
+    '--retry-attempts', '3',
+    '--retry-interval', '60s',
+  ]);
+  console.log('создан');
+}
+
+// ---------- API Gateway ----------
+step(`API Gateway ${NAME}`);
+const integration = `      x-yc-apigateway-integration:
+        type: cloud_functions
+        function_id: ${fn.id}
+        service_account_id: ${sa.id}
+        payload_format_version: "1.0"`;
+const spec = `openapi: 3.0.0
+info:
+  title: ${NAME}
+  version: 1.0.0
+paths:
+  /:
+    x-yc-apigateway-any-method:
+${integration}
+  /{proxy+}:
+    x-yc-apigateway-any-method:
+      parameters:
+        - name: proxy
+          in: path
+          required: false
+          schema:
+            type: string
+${integration}
+`;
+mkdirSync(join(root, 'dist'), { recursive: true });
+const specPath = join(root, 'dist', 'api-gateway.yaml');
+writeFileSync(specPath, spec);
+let gw = ycFind(['serverless', 'api-gateway', 'get', '--name', NAME]);
+gw = gw
+  ? yc(['serverless', 'api-gateway', 'update', '--id', gw.id, '--spec', specPath])
+  : yc(['serverless', 'api-gateway', 'create', '--name', NAME, '--spec', specPath]);
+
+console.log(`\n✔ Готово: https://${gw.domain}`);
+console.log('Этот адрес укажите агенту при установке: pc-agent.exe install -server https://' + gw.domain + ' -code <код>');
+process.exit(0);

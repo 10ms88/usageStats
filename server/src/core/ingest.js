@@ -1,0 +1,161 @@
+// Приём снимка от агента: проверка формата, дедупликация по seq, обновление
+// справочника программ и сессий, запись тревог по правилам.
+
+import { HttpError } from './http.js';
+import { defaultCategory } from './categories.js';
+import { buildReport, alertMessage } from './report.js';
+import { toUtc, fromUtc, localDay } from './time.js';
+
+export const PROTOCOL = 1;
+/** Программа считается закрытой, если её нет в двух снимках подряд (10 минут + запас). */
+export const SESSION_GAP_MS = 11 * 60000;
+const MAX_AGE_MS = 8 * 24 * 3600000; // буфер агента хранит снимки до 7 дней
+const MAX_FUTURE_MS = 10 * 60000;
+
+const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
+const str = (v, max) => typeof v === 'string' && v.length <= max;
+const optStr = (v, max) => v === undefined || v === null || str(v, max);
+const int = (v) => Number.isSafeInteger(v) && v >= 0;
+const time = (v) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/.test(v) && !isNaN(Date.parse(v));
+
+/** Проверяет и нормализует тело снимка (docs/protocol.md). */
+export function parseSnapshot(body, deviceId, nowMs) {
+  const bad = (msg) => {
+    throw new HttpError(400, `Некорректный снимок: ${msg}`);
+  };
+  if (!isObj(body)) bad('ожидается объект');
+  if (body.protocol !== PROTOCOL) bad(`поддерживается protocol ${PROTOCOL}`);
+  if (body.device_id !== deviceId) bad('device_id не совпадает с токеном');
+  if (!str(body.agent_version, 32)) bad('agent_version');
+  if (!int(body.seq) || body.seq === 0) bad('seq');
+  if (!time(body.collected_at)) bad('collected_at');
+  const collected = Date.parse(body.collected_at);
+  if (collected > nowMs + MAX_FUTURE_MS) bad('collected_at в будущем — проверьте часы компьютера');
+  if (collected < nowMs - MAX_AGE_MS) bad('снимок старше 8 дней');
+  if (!Array.isArray(body.sessions) || body.sessions.length > 64) bad('sessions');
+  if (!Array.isArray(body.processes) || body.processes.length > 5000) bad('processes');
+
+  const sessions = body.sessions.map((s) => {
+    if (!isObj(s) || !int(s.session_id) || !optStr(s.user, 256) || !optStr(s.state, 32)) bad('sessions[]');
+    return { session_id: s.session_id, user: s.user || null, state: s.state || null, locked: s.locked === true };
+  });
+  const processes = body.processes.map((p) => {
+    if (!isObj(p) || !int(p.pid) || !str(p.name, 260) || !p.name || !int(p.session_id)) bad('processes[]');
+    if (!optStr(p.path, 1024) || !optStr(p.product, 256) || !optStr(p.window_title, 512)) bad('processes[]');
+    if (p.started_at != null && !time(p.started_at)) bad('processes[].started_at');
+    const out = { pid: p.pid, name: p.name, path: p.path || null, session_id: p.session_id, started_at: p.started_at || null, product: p.product?.trim() || null };
+    if (p.foreground === true) out.foreground = true;
+    if (p.window_title) out.window_title = p.window_title;
+    return out;
+  });
+  return { protocol: PROTOCOL, device_id: deviceId, agent_version: body.agent_version, collected_at: body.collected_at, collectedMs: collected, seq: body.seq, sessions, processes };
+}
+
+/** Группирует процессы по программе (имя exe в нижнем регистре). */
+export function groupApps(snap) {
+  const users = new Map(snap.sessions.map((s) => [s.session_id, s.user]));
+  const apps = new Map();
+  for (const p of snap.processes) {
+    const id = p.name.toLowerCase();
+    const started = p.started_at ? Date.parse(p.started_at) : null;
+    const a = apps.get(id);
+    if (!a) {
+      apps.set(id, { id, product: p.product, path: p.path, started, user: users.get(p.session_id) ?? null, foreground: !!p.foreground });
+    } else {
+      if (started != null && (a.started == null || started < a.started)) a.started = started;
+      a.product ||= p.product;
+      a.path ||= p.path;
+      a.foreground ||= !!p.foreground;
+    }
+  }
+  return [...apps.values()];
+}
+
+/**
+ * Обновляет сессии программ по снимку. Возвращает изменённые сессии.
+ * open — сессии устройства, у которых last_seen_at не старше SESSION_GAP_MS.
+ */
+export function updateSessions({ deviceId, collectedMs, prevMs, groups, open }) {
+  const latest = new Map();
+  for (const s of open) {
+    if (fromUtc(s.last_seen_at) < collectedMs - SESSION_GAP_MS) continue;
+    const cur = latest.get(s.app_id);
+    if (!cur || s.started_at > cur.started_at) latest.set(s.app_id, s);
+  }
+  const deviceWasOnline = prevMs != null && collectedMs - prevMs <= SESSION_GAP_MS;
+  const changed = [];
+  for (const g of groups) {
+    const s = latest.get(g.id);
+    if (s) {
+      const step = Math.min(collectedMs - fromUtc(s.last_seen_at), SESSION_GAP_MS) / 60000;
+      changed.push({
+        ...s,
+        last_seen_at: toUtc(collectedMs),
+        foreground_minutes: s.foreground_minutes + (g.foreground ? Math.round(step) : 0),
+        win_user: s.win_user ?? g.user,
+      });
+      continue;
+    }
+    let start = g.started ?? collectedMs;
+    // программы не было в прошлом снимке — значит, запущена после него
+    if (deviceWasOnline) start = Math.max(start, prevMs);
+    start = Math.min(Math.max(start, collectedMs - 24 * 3600000), collectedMs);
+    changed.push({ device_id: deviceId, app_id: g.id, started_at: toUtc(start), last_seen_at: toUtc(collectedMs), win_user: g.user, foreground_minutes: 0 });
+  }
+  return changed;
+}
+
+/** Полный приём снимка. Возвращает { status: 'accepted' | 'duplicate' | 'stale' }. */
+export async function ingestSnapshot(store, device, body, { now = Date.now(), tz }) {
+  const snap = parseSnapshot(body, device.id, now);
+  if (await store.hasSnapshot(device.id, snap.seq)) return { status: 'duplicate' };
+
+  const collected = toUtc(snap.collectedMs);
+  const { collectedMs, ...payload } = snap;
+  await store.insertSnapshot({ device_id: device.id, seq: snap.seq, collected_at: collected, received_at: toUtc(now), payload: JSON.stringify(payload) });
+
+  const prevMs = device.last_snapshot_at ? fromUtc(device.last_snapshot_at) : null;
+  const updated = { ...device, last_seen_at: toUtc(now), agent_version: snap.agent_version, last_seq: Math.max(device.last_seq ?? 0, snap.seq) };
+  // снимок старее уже учтённого (пришёл не по порядку) — храним, но сессии не трогаем
+  if (prevMs != null && collectedMs <= prevMs) {
+    await store.upsertDevice(updated);
+    return { status: 'stale' };
+  }
+  updated.last_snapshot_at = collected;
+
+  const groups = groupApps(snap);
+  const known = new Map((await store.listApps()).map((a) => [a.id, a]));
+  for (const g of groups) {
+    const a = known.get(g.id);
+    if (!a) {
+      await store.upsertApp({ id: g.id, product: g.product, category: defaultCategory(g.id, g.path), path: g.path, first_seen_at: collected });
+    } else if ((!a.product && g.product) || (!a.path && g.path)) {
+      await store.upsertApp({ ...a, product: a.product || g.product, path: a.path || g.path });
+    }
+  }
+
+  const open = await store.listSessions(device.id, toUtc(collectedMs - SESSION_GAP_MS), toUtc(collectedMs + 1000));
+  await store.upsertSessions(updateSessions({ deviceId: device.id, collectedMs, prevMs, groups, open }));
+  await store.upsertDevice(updated);
+
+  await recordAlerts(store, updated, collectedMs, tz);
+  return { status: 'accepted' };
+}
+
+/** Проверяет правила за текущий день и записывает новые тревоги. */
+export async function recordAlerts(store, device, atMs, tz) {
+  const rules = await store.listRules(device.id);
+  if (!rules.length) return [];
+  const day = localDay(atMs, tz);
+  const report = await buildReport(store, device, day, tz);
+  const created = [];
+  for (const s of report.rules) {
+    for (const kind of ['limit', 'time']) {
+      const hit = kind === 'limit' ? s.over : s.outside_minutes > 0;
+      if (!hit) continue;
+      const alert = { device_id: device.id, rule_id: s.rule_id, day, kind, created_at: toUtc(atMs), message: alertMessage(s, kind) };
+      if (await store.insertAlert(alert)) created.push(alert);
+    }
+  }
+  return created;
+}

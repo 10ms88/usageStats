@@ -1,0 +1,17 @@
+node_modules/
+dist/
+*.log
+.idea/
+.DS_Store
+.env
+.env.local
+.env.production
+.env.*
+!.env.example
+
+# резервные копии с данными — не коммитить
+backups/
+
+# сборки агента
+agent/bin/
+*.exe

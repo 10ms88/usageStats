@@ -1,0 +1,342 @@
+// Веб-страница родителя: чистый JS без сборки (как public/ в costs).
+// Все данные о программах приходят с компьютера ребёнка, поэтому выводятся только через textContent.
+
+const $app = document.getElementById('app');
+const $tabs = document.getElementById('tabs');
+const $logout = document.getElementById('logout-btn');
+
+const state = { me: null, devices: [], deviceId: localStorage.getItem('deviceId'), day: null };
+
+// ---------- утилиты ----------
+
+/** h('div.card', {onclick}, child, 'text') — создаёт элемент; строки становятся текстом. */
+function h(tag, attrs, ...children) {
+  const [name, ...classes] = tag.split('.');
+  const el = document.createElement(name || 'div');
+  if (classes.length) el.className = classes.join(' ');
+  if (attrs && (typeof attrs !== 'object' || attrs instanceof Node || Array.isArray(attrs))) children.unshift(attrs), (attrs = null);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'value') el.value = v;
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of children.flat(Infinity)) if (c != null && c !== false) el.append(c instanceof Node ? c : String(c));
+  return el;
+}
+
+async function api(method, path, body) {
+  const res = await fetch(path, {
+    method,
+    headers: body ? { 'Content-Type': 'application/json' } : {},
+    body: body ? JSON.stringify(body) : undefined,
+    credentials: 'same-origin',
+  });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && path !== '/api/login') {
+    state.me = { ...state.me, authenticated: false };
+    render();
+    throw new Error('Нужно войти');
+  }
+  if (!res.ok) throw new Error(data.error || `Ошибка ${res.status}`);
+  return data;
+}
+
+function formatMinutes(min) {
+  const m = Math.round(min);
+  if (m < 60) return `${m} мин`;
+  const hh = Math.floor(m / 60);
+  return m % 60 ? `${hh} ч ${m % 60} мин` : `${hh} ч`;
+}
+
+const fromUtc = (s) => new Date(s.replace(' ', 'T') + 'Z');
+function ago(s) {
+  if (!s) return 'ещё не выходил на связь';
+  const min = Math.round((Date.now() - fromUtc(s)) / 60000);
+  if (min < 1) return 'только что';
+  if (min < 60) return `${min} мин назад`;
+  if (min < 48 * 60) return `${Math.round(min / 60)} ч назад`;
+  return fromUtc(s).toLocaleDateString('ru-RU');
+}
+
+function shiftDay(day, delta) {
+  const d = new Date(day + 'T12:00:00Z');
+  d.setUTCDate(d.getUTCDate() + delta);
+  return d.toISOString().slice(0, 10);
+}
+
+const errorBox = (e) => h('div.card.error', e.message || String(e));
+const loading = () => h('div.card.muted', 'Загрузка…');
+
+function show(...nodes) {
+  $app.replaceChildren(...nodes);
+}
+
+// ---------- вход ----------
+
+function loginView() {
+  const err = h('div.error');
+  const input = h('input', { type: 'password', autocomplete: 'current-password', placeholder: 'Пароль', required: true });
+  const form = h(
+    'form',
+    {
+      onsubmit: async (e) => {
+        e.preventDefault();
+        err.textContent = '';
+        try {
+          await api('POST', '/api/login', { password: input.value });
+          await start();
+        } catch (ex) {
+          err.textContent = ex.message;
+        }
+      },
+    },
+    input,
+    h('button.primary', { type: 'submit' }, 'Войти'),
+    err,
+  );
+  show(h('div.card.login', h('h2', 'Вход для родителя'), form));
+  input.focus();
+}
+
+// ---------- выбор компьютера ----------
+
+function deviceChips(onChange) {
+  if (state.devices.length < 2) return null;
+  return h(
+    'div.chips',
+    state.devices.map((d) =>
+      h(`button.chip${d.id === state.deviceId ? '.active' : ''}`, { onclick: () => ((state.deviceId = d.id), localStorage.setItem('deviceId', d.id), onChange()) }, d.name),
+    ),
+  );
+}
+
+function currentDevice() {
+  let d = state.devices.find((x) => x.id === state.deviceId);
+  if (!d && state.devices.length) {
+    d = state.devices[0];
+    state.deviceId = d.id;
+  }
+  return d;
+}
+
+function noDevices() {
+  return h('div.card', h('h2', 'Компьютеры ещё не подключены'), h('p', 'Откройте вкладку ', h('a', { href: '#/devices' }, 'Компьютеры'), ' и подключите компьютер ребёнка.'));
+}
+
+// ---------- отчёт ----------
+
+async function reportView() {
+  const device = currentDevice();
+  if (!device) return show(noDevices());
+  state.day ??= state.me.today;
+  show(deviceChips(reportView), loading());
+  let r;
+  try {
+    r = await api('GET', `/api/devices/${encodeURIComponent(device.id)}/report?day=${state.day}`);
+  } catch (e) {
+    return show(deviceChips(reportView), errorBox(e));
+  }
+  const go = (delta) => ((state.day = shiftDay(state.day, delta)), reportView());
+  const isToday = state.day >= state.me.today;
+  const dayLabel = new Date(state.day + 'T12:00:00Z').toLocaleDateString('ru-RU', { weekday: 'short', day: 'numeric', month: 'long', timeZone: 'UTC' });
+
+  const header = h(
+    'div.card',
+    h('div.row.spread', h('div', h('b', device.name), ' ', h('span.small.muted', h(`span.dot${device.online ? '.on' : ''}`), device.online ? 'на связи' : `был на связи: ${ago(device.last_seen_at)}`)),
+      h('div.row', h('button', { onclick: () => go(-1), 'aria-label': 'Предыдущий день' }, '‹'), h('span', dayLabel), h('button', { onclick: () => go(1), disabled: isToday, 'aria-label': 'Следующий день' }, '›'))),
+    h('div.stats', { style: 'margin-top:12px' },
+      h('div.stat', h('span.muted.small', 'Компьютер включён'), h('b', r.online ? formatMinutes(r.online.minutes) : '—'), r.online ? h('span.small.muted', `${r.online.from}–${r.online.to}`) : null),
+      h('div.stat', h('span.muted.small', 'Программ'), h('b', r.apps.length)),
+      h('div.stat', h('span.muted.small', 'Нарушений'), h('b', r.alerts.length))),
+  );
+
+  const alerts = h('div.card', h('h2', 'Тревоги'),
+    r.alerts.length ? r.alerts.map((a) => h('div.alert', `${new Date(fromUtc(a.created_at)).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })} — ${a.message}`)) : h('div.alerts-empty', 'Нарушений нет'));
+
+  const max = Math.max(1, ...r.apps.map((a) => Math.max(a.minutes, a.limit_minutes ?? 0)));
+  const apps = h('div.card', h('h2', 'Программы'),
+    r.apps.length
+      ? h('div.bars', r.apps.map((a) => h(`div.bar-row${a.over ? '.over' : ''}`,
+          h('span.bar-name', { title: a.id }, a.product),
+          h('div.bar', h('i', { style: `width:${(a.minutes / max) * 100}%` })),
+          h('span.bar-val', formatMinutes(a.minutes), a.limit_minutes != null ? h('span.muted.small', ` / ${formatMinutes(a.limit_minutes)}`) : null))))
+      : h('p.muted', 'За этот день данных нет.'));
+
+  const cats = r.categories.length
+    ? h('div.card', h('h2', 'По категориям'), h('div.bars', r.categories.map((c) => h('div.bar-row', h('span.bar-name', c.label), h('div.bar', h('i', { style: `width:${(c.minutes / max) * 100}%` })), h('span.bar-val', formatMinutes(c.minutes))))))
+    : null;
+
+  const newApps = r.new_apps.length ? h('div.card', h('h2', 'Новые программы'), r.new_apps.map((a) => h('div', `${a.product} — впервые в ${a.first_seen}`))) : null;
+
+  const rules = r.rules.length
+    ? h('div.card', h('h2', 'Правила'), h('table', h('tbody', r.rules.map((s) => h('tr',
+        h('td', s.target),
+        h('td', s.limit_minutes != null ? `${formatMinutes(s.used_minutes)} из ${formatMinutes(s.limit_minutes)}` : formatMinutes(s.used_minutes)),
+        h('td', s.allowed_from ? `${s.allowed_from}–${s.allowed_to}${s.outside_minutes ? `, вне: ${formatMinutes(s.outside_minutes)}` : ''}` : ''),
+        h('td', s.over || s.outside_minutes ? h('span.error', 'нарушено') : h('span.muted', 'ок')))))))
+    : null;
+
+  const copyBtn = h('button', { onclick: async () => { await navigator.clipboard.writeText(r.text); copyBtn.textContent = 'Скопировано'; } }, 'Копировать');
+  const text = h('div.card', h('div.row.spread', h('h2', 'Текст отчёта'), copyBtn), h('pre.report', r.text));
+
+  show(deviceChips(reportView), header, alerts, apps, cats, rules, newApps, text);
+}
+
+// ---------- правила ----------
+
+async function rulesView() {
+  const device = currentDevice();
+  if (!device) return show(noDevices());
+  show(deviceChips(rulesView), loading());
+  let rules, apps;
+  try {
+    [rules, apps] = await Promise.all([api('GET', `/api/rules?device_id=${encodeURIComponent(device.id)}`), api('GET', '/api/apps')]);
+  } catch (e) {
+    return show(deviceChips(rulesView), errorBox(e));
+  }
+  const cats = state.me.categories;
+  const appName = (id) => apps.find((a) => a.id === id)?.product || id;
+  const target = (r) => (r.app_id ? appName(r.app_id) : r.category ? cats[r.category] : 'Весь компьютер');
+
+  const list = h('div.card', h('h2', 'Правила для ', device.name),
+    rules.length
+      ? h('table', h('thead', h('tr', h('th', 'Что'), h('th', 'Лимит в день'), h('th', 'Разрешено'), h('th', ''))),
+          h('tbody', rules.map((r) => h('tr',
+            h('td', target(r)),
+            h('td', r.limit_minutes != null ? formatMinutes(r.limit_minutes) : '—'),
+            h('td', r.allowed_from ? `${r.allowed_from}–${r.allowed_to}` : '—'),
+            h('td', h('button.danger', { onclick: async () => { if (confirm('Удалить правило?')) { await api('DELETE', `/api/rules/${r.id}`); rulesView(); } } }, 'Удалить'))))))
+      : h('p.muted', 'Правил пока нет.'));
+
+  const visibleApps = apps.filter((a) => a.category !== 'system');
+  const sel = h('select',
+    h('option', { value: '' }, 'Весь компьютер'),
+    h('optgroup', { label: 'Категория' }, Object.entries(cats).filter(([k]) => k !== 'system').map(([k, v]) => h('option', { value: `cat:${k}` }, v))),
+    h('optgroup', { label: 'Программа' }, visibleApps.map((a) => h('option', { value: `app:${a.id}` }, a.product || a.id))));
+  const limit = h('input', { type: 'number', min: 0, max: 1440, step: 5, placeholder: 'минут' });
+  const from = h('input', { type: 'time' });
+  const to = h('input', { type: 'time' });
+  const err = h('div.error');
+  const form = h('form', {
+    onsubmit: async (e) => {
+      e.preventDefault();
+      err.textContent = '';
+      const v = sel.value;
+      try {
+        await api('POST', '/api/rules', {
+          device_id: device.id,
+          app_id: v.startsWith('app:') ? v.slice(4) : null,
+          category: v.startsWith('cat:') ? v.slice(4) : null,
+          limit_minutes: limit.value === '' ? null : Number(limit.value),
+          allowed_from: from.value || null,
+          allowed_to: to.value || null,
+        });
+        rulesView();
+      } catch (ex) {
+        err.textContent = ex.message;
+      }
+    },
+  },
+  h('div.form-grid', h('label', 'Для чего', sel), h('label', 'Лимит в день, минут', limit), h('label', 'Разрешено с', from), h('label', 'до', to), h('button.primary', { type: 'submit' }, 'Добавить')),
+  h('p.small.muted', 'Можно задать лимит, разрешённое время или и то и другое. Время «22:00–07:00» переходит через полночь. Правила пока только сообщают о нарушениях, ничего не блокируют.'),
+  err);
+
+  show(deviceChips(rulesView), list, h('div.card', h('h2', 'Новое правило'), form));
+}
+
+// ---------- программы ----------
+
+async function appsView() {
+  show(loading());
+  let apps;
+  try {
+    apps = await api('GET', '/api/apps');
+  } catch (e) {
+    return show(errorBox(e));
+  }
+  const cats = state.me.categories;
+  const showSystem = h('input', { type: 'checkbox' });
+  const tbody = h('tbody');
+  const fill = () =>
+    tbody.replaceChildren(...apps.filter((a) => showSystem.checked || a.category !== 'system').map((a) => {
+      const sel = h('select', { onchange: async () => { try { await api('PATCH', `/api/apps/${encodeURIComponent(a.id)}`, { category: sel.value }); a.category = sel.value; } catch (e) { alert(e.message); } } },
+        Object.entries(cats).map(([k, v]) => h('option', { value: k, selected: k === a.category }, v)));
+      return h('tr', h('td', h('div', a.product || a.id), h('div.small.muted', { title: a.path || '' }, a.id)), h('td', sel));
+    }));
+  showSystem.addEventListener('change', fill);
+  fill();
+  show(h('div.card', h('div.row.spread', h('h2', 'Программы'), h('label.row', showSystem, 'показать системные')),
+    h('p.small.muted', 'Категория нужна для правил вида «Игры — не больше 2 часов». Системные программы не попадают в отчёт.'),
+    h('table', tbody)));
+}
+
+// ---------- компьютеры ----------
+
+async function devicesView() {
+  await loadDevices();
+  const list = h('div.card', h('h2', 'Компьютеры'),
+    state.devices.length
+      ? h('table', h('tbody', state.devices.map((d) => h('tr',
+          h('td', h('div', h(`span.dot${d.online ? '.on' : ''}`), d.name), h('div.small.muted', `агент ${d.agent_version || '—'}, на связи: ${ago(d.last_seen_at)}`)),
+          h('td', { style: 'text-align:right' },
+            h('button', { onclick: async () => { const name = prompt('Название компьютера', d.name); if (name) { await api('PATCH', `/api/devices/${d.id}`, { name }); devicesView(); } } }, 'Переименовать'), ' ',
+            h('button.danger', { onclick: async () => { if (confirm(`Удалить «${d.name}» и всю его историю?`)) { await api('DELETE', `/api/devices/${d.id}`); devicesView(); } } }, 'Удалить'))))))
+      : h('p.muted', 'Пока ни одного.'));
+
+  const name = h('input', { placeholder: 'Например, Компьютер Саши', maxlength: 60, required: true });
+  const result = h('div');
+  const form = h('form', {
+    onsubmit: async (e) => {
+      e.preventDefault();
+      try {
+        const { code } = await api('POST', '/api/devices/pair-code', { name: name.value });
+        result.replaceChildren(
+          h('p', 'Код подключения (действует 1 час, один раз):'),
+          h('div.code-big', code),
+          h('p', 'На компьютере ребёнка откройте командную строку от имени администратора и выполните:'),
+          h('code.cmd', `pc-agent.exe install -server ${location.origin} -code ${code}`),
+          h('p.small.muted', 'Агент скопирует себя в Program Files, установится как служба Windows с автозапуском и начнёт отправлять список программ каждые 5 минут.'),
+        );
+      } catch (ex) {
+        result.replaceChildren(h('div.error', ex.message));
+      }
+    },
+  }, h('div.form-grid', h('label', 'Название компьютера', name), h('button.primary', { type: 'submit' }, 'Получить код')));
+
+  const backup = h('div.card', h('h2', 'Резервная копия'), h('p.small.muted', 'Копия сохраняется в облако каждую ночь. Можно скачать её и сейчас.'), h('a', { href: '/api/backup', download: '' }, 'Скачать копию'));
+
+  show(list, h('div.card', h('h2', 'Подключить компьютер'), form, result), backup);
+}
+
+// ---------- навигация ----------
+
+async function loadDevices() {
+  state.devices = await api('GET', '/api/devices');
+}
+
+const ROUTES = { '': reportView, rules: rulesView, apps: appsView, devices: devicesView };
+
+function render() {
+  const authed = state.me?.authenticated;
+  $tabs.hidden = !authed;
+  $logout.hidden = !authed;
+  if (!authed) return loginView();
+  const tab = location.hash.replace(/^#\/?/, '');
+  for (const a of $tabs.querySelectorAll('a')) a.classList.toggle('active', (a.getAttribute('href').replace(/^#\/?/, '')) === tab);
+  (ROUTES[tab] || reportView)().catch((e) => show(errorBox(e)));
+}
+
+async function start() {
+  state.me = await api('GET', '/api/me');
+  if (state.me.authenticated) await loadDevices();
+  render();
+}
+
+$logout.addEventListener('click', async () => {
+  await api('POST', '/api/logout');
+  state.me.authenticated = false;
+  render();
+});
+window.addEventListener('hashchange', render);
+start().catch((e) => show(errorBox(e)));

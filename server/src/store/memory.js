@@ -1,0 +1,128 @@
+// Хранилище в памяти: для тестов и локальной разработки без базы.
+// Это эталон контракта хранилища — YDB-реализация (ydb.js) ведёт себя так же.
+// Все времена — строки «ГГГГ-ММ-ДД ЧЧ:ММ:СС» в UTC, поэтому их можно сравнивать как строки.
+//
+//   device:      { id, name, token_hash, created_at, last_seen_at, last_snapshot_at, last_seq, agent_version }
+//                — компьютер ребёнка (id — UUID; token_hash — SHA-256 токена агента)
+//   pair_code:   { code_hash, name, created_at, expires_at }  — одноразовый код подключения агента
+//   snapshot:    { device_id, seq, collected_at, received_at, payload }  — сырой снимок (payload — JSON-строка)
+//   app:         { id, product, category, path, first_seen_at }  — справочник программ (id — имя exe в нижнем регистре)
+//   app_session: { device_id, app_id, started_at, last_seen_at, win_user, foreground_minutes }  — сессия работы программы
+//   rule:        { id, device_id, app_id, category, limit_minutes, allowed_from, allowed_to, created_at }
+//                — лимит в минутах за день и/или разрешённое время «ЧЧ:ММ»; без app_id и category — на весь компьютер
+//   alert:       { device_id, rule_id, day, kind, created_at, message }  — тревога (kind: limit | time), одна в день
+
+export function createMemoryStore() {
+  const devices = new Map();
+  const pairCodes = new Map();
+  const snapshots = new Map(); // `${device_id}:${seq}`
+  const apps = new Map();
+  const sessions = new Map(); // `${device_id}|${app_id}|${started_at}`
+  const rules = new Map();
+  const alerts = new Map(); // `${device_id}|${rule_id}|${day}|${kind}`
+
+  const copy = (x) => (x ? { ...x } : null);
+  const all = (map, filter = () => true) => [...map.values()].filter(filter).map(copy);
+
+  return {
+    async ensureSchema() {},
+    async close() {},
+
+    // --- устройства ---
+    async listDevices() {
+      return all(devices);
+    },
+    async getDevice(id) {
+      return copy(devices.get(id));
+    },
+    async getDeviceByTokenHash(hash) {
+      return all(devices, (d) => d.token_hash === hash)[0] ?? null;
+    },
+    async upsertDevice(d) {
+      devices.set(d.id, { ...d });
+    },
+    async deleteDevice(id) {
+      devices.delete(id);
+      for (const [k, s] of sessions) if (s.device_id === id) sessions.delete(k);
+      for (const [k, s] of snapshots) if (s.device_id === id) snapshots.delete(k);
+      for (const [k, r] of rules) if (r.device_id === id) rules.delete(k);
+      for (const [k, a] of alerts) if (a.device_id === id) alerts.delete(k);
+    },
+
+    // --- коды подключения ---
+    async insertPairCode(p) {
+      pairCodes.set(p.code_hash, { ...p });
+    },
+    /** Забирает код (одноразовый): возвращает запись и удаляет её. */
+    async takePairCode(hash) {
+      const p = pairCodes.get(hash);
+      pairCodes.delete(hash);
+      return copy(p);
+    },
+    async deleteExpiredPairCodes(now) {
+      for (const [k, p] of pairCodes) if (p.expires_at < now) pairCodes.delete(k);
+    },
+
+    // --- снимки ---
+    async hasSnapshot(deviceId, seq) {
+      return snapshots.has(`${deviceId}:${seq}`);
+    },
+    async insertSnapshot(s) {
+      snapshots.set(`${s.device_id}:${s.seq}`, { ...s });
+    },
+    /** Время сбора снимков устройства в [from, to). */
+    async listSnapshotTimes(deviceId, from, to) {
+      return all(snapshots, (s) => s.device_id === deviceId && s.collected_at >= from && s.collected_at < to).map((s) => s.collected_at);
+    },
+    async deleteSnapshotsBefore(time) {
+      let n = 0;
+      for (const [k, s] of snapshots) if (s.received_at < time) snapshots.delete(k), n++;
+      return n;
+    },
+
+    // --- программы ---
+    async listApps() {
+      return all(apps);
+    },
+    async upsertApp(a) {
+      apps.set(a.id, { ...a });
+    },
+
+    // --- сессии программ ---
+    /** Сессии устройства, пересекающиеся с [from, to): last_seen_at >= from и started_at < to. */
+    async listSessions(deviceId, from, to) {
+      return all(sessions, (s) => s.device_id === deviceId && s.last_seen_at >= from && s.started_at < to);
+    },
+    async upsertSessions(list) {
+      for (const s of list) sessions.set(`${s.device_id}|${s.app_id}|${s.started_at}`, { ...s });
+    },
+    async listAllSessions() {
+      return all(sessions);
+    },
+
+    // --- правила ---
+    async listRules(deviceId) {
+      return all(rules, (r) => deviceId === undefined || r.device_id === deviceId);
+    },
+    async upsertRule(r) {
+      rules.set(r.id, { ...r });
+    },
+    async deleteRule(id) {
+      const found = rules.delete(id);
+      for (const [k, a] of alerts) if (a.rule_id === id) alerts.delete(k);
+      return found;
+    },
+
+    // --- тревоги ---
+    async listAlerts(deviceId, day) {
+      return all(alerts, (a) => (deviceId === undefined || a.device_id === deviceId) && (day === undefined || a.day === day));
+    },
+    /** Записывает тревогу, если такой ещё нет. true — записана впервые. */
+    async insertAlert(a) {
+      const k = `${a.device_id}|${a.rule_id}|${a.day}|${a.kind}`;
+      if (alerts.has(k)) return false;
+      alerts.set(k, { ...a });
+      return true;
+    },
+  };
+}
