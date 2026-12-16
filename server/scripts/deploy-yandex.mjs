@@ -7,7 +7,7 @@
 //   1. сервисный аккаунт parents-control-sa (ydb.editor, functions.functionInvoker, storage.uploader)
 //   2. serverless YDB parents-control + схема таблиц
 //   3. бакет parents-control-backup-<каталог> для резервных копий
-//   4. Cloud Function parents-control (новая версия кода)
+//   4. Cloud Function usage-stats (новая версия кода)
 //   5. таймер parents-control-nightly: копия данных и очистка старых снимков каждую ночь
 //   6. API Gateway parents-control (/ и /{proxy+} → функция)
 //   Функция ограничена 2 экземплярами и 10 одновременными запросами на зону (потолок расходов при наплыве).
@@ -16,7 +16,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { yc, ycFind, NAME, SA_NAME, connectCloudYdb } from './yc.mjs';
+import { yc, ycFind, NAME, SA_NAME, FUNCTION_NAME, LEGACY_FUNCTION_NAME, connectCloudYdb } from './yc.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const step = (s) => console.log(`\n▶ ${s}`);
@@ -114,9 +114,9 @@ else {
 step('Сборка функции');
 execFileSync(process.execPath, [join(root, 'scripts', 'build-yandex.mjs')], { stdio: 'inherit' });
 
-step(`Cloud Function ${NAME}`);
-let fn = ycFind(['serverless', 'function', 'get', '--name', NAME]);
-if (!fn) fn = yc(['serverless', 'function', 'create', '--name', NAME]);
+step(`Cloud Function ${FUNCTION_NAME}`);
+let fn = ycFind(['serverless', 'function', 'get', '--name', FUNCTION_NAME]);
+if (!fn) fn = yc(['serverless', 'function', 'create', '--name', FUNCTION_NAME]);
 console.log('id:', fn.id);
 const env = {
   YDB_CONNECTION_STRING: connectionString,
@@ -154,8 +154,14 @@ console.log(`экземпляров на зону: ${SCALING.instances}, одн�
 // ---------- ночной таймер ----------
 const TRIGGER = `${NAME}-nightly`;
 step(`Таймер ${TRIGGER} (каждый день в 03:00 по Москве)`);
-if (ycFind(['serverless', 'trigger', 'get', '--name', TRIGGER])) console.log('уже есть');
+const trigger = ycFind(['serverless', 'trigger', 'get', '--name', TRIGGER]);
+const triggerFn = trigger?.rule?.timer?.invoke_function_with_retry?.function_id ?? trigger?.rule?.timer?.invoke_function?.function_id;
+if (trigger && triggerFn === fn.id) console.log('уже есть');
 else {
+  if (trigger) {
+    console.log(`вызывает другую функцию (${triggerFn}), пересоздаю`);
+    yc(['serverless', 'trigger', 'delete', '--name', TRIGGER]);
+  }
   yc([
     'serverless', 'trigger', 'create', 'timer',
     '--name', TRIGGER,
@@ -200,6 +206,14 @@ let gw = ycFind(['serverless', 'api-gateway', 'get', '--name', NAME]);
 gw = gw
   ? yc(['serverless', 'api-gateway', 'update', '--id', gw.id, '--spec', specPath])
   : yc(['serverless', 'api-gateway', 'create', '--name', NAME, '--spec', specPath]);
+
+// Лишняя функция со старым именем: шлюз и таймер уже смотрят на новую, поэтому удаляем.
+const legacy = ycFind(['serverless', 'function', 'get', '--name', LEGACY_FUNCTION_NAME]);
+if (legacy && legacy.id !== fn.id) {
+  step(`Удаляю лишнюю функцию ${LEGACY_FUNCTION_NAME}`);
+  yc(['serverless', 'function', 'delete', '--id', legacy.id]);
+  console.log('удалена:', legacy.id);
+}
 
 console.log(`\n✔ Готово: https://${gw.domain}`);
 console.log('Этот адрес укажите агенту при установке: usagestats.exe install -server https://' + gw.domain + ' -code <код>');

@@ -6,6 +6,9 @@ import { createYdbStore } from '../src/store/ydb.js';
 
 export const NAME = 'parents-control';
 export const SA_NAME = 'parents-control-sa';
+// Функция названа по проекту. База, бакет, шлюз и таймер сохранили старые имена: переименование базы означало бы новую базу.
+export const FUNCTION_NAME = 'usage-stats';
+export const LEGACY_FUNCTION_NAME = 'parents-control';
 
 /** Запускает yc и возвращает разобранный JSON (или текст при json: false). */
 export function yc(args, { json = true } = {}) {

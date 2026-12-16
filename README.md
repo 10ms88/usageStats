@@ -53,7 +53,7 @@ npm run deploy:yandex
 ```
 
 Скрипт идемпотентный, как в costs: сервисный аккаунт `parents-control-sa`, serverless YDB `parents-control`,
-бакет резервных копий, функция `parents-control`, таймер `parents-control-nightly` (копия данных и очистка
+бакет резервных копий, функция `usage-stats`, таймер `parents-control-nightly` (копия данных и очистка
 снимков старше 30 дней в 03:00 МСК) и API Gateway. В конце печатает адрес сервера.
 
 Защита от наплыва запросов:
@@ -99,7 +99,7 @@ go test ./...
 
 Версия 0.3.0 сменила название: при `install` старая служба `ParentsControlAgent` удаляется, подключение
 и неотправленные снимки переносятся из `C:\ProgramData\ParentsControl\`, старые папки удаляются.
-Ресурсы в Yandex Cloud сохранили имена `parents-control*`: их переименование означало бы новую базу.
+Функция в Yandex Cloud называется `usage-stats`. Остальные ресурсы сохранили имена `parents-control*`: их переименование означало бы новую базу.
 
 Другие команды: `usagestats.exe status`, `usagestats.exe once` (показать снимок без отправки),
 `usagestats.exe uninstall [-purge]`.
