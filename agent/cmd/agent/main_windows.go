@@ -7,6 +7,7 @@
 //	pc-agent.exe status                                                    состояние службы и очереди
 //	pc-agent.exe once                                                      показать снимок, ничего не отправляя
 //	pc-agent.exe run                                                       запуск в консоли (служба запускает его сама)
+//	pc-agent.exe helper                                                    помощник в сеансе пользователя (запускает служба)
 package main
 
 import (
@@ -18,6 +19,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/parentscontrol/agent/internal/activity"
 	"github.com/parentscontrol/agent/internal/buffer"
 	"github.com/parentscontrol/agent/internal/collector"
 	"github.com/parentscontrol/agent/internal/config"
@@ -27,7 +29,7 @@ import (
 )
 
 // Version подставляется при сборке: -ldflags "-X main.Version=0.1.0".
-var Version = "0.1.0"
+var Version = "0.2.0"
 
 const (
 	serviceName    = "ParentsControlAgent"
@@ -79,6 +81,9 @@ func main() {
 		err = once()
 	case "run":
 		err = runConsole()
+	case "helper":
+		// служба читает вывод помощника; при остановке службы запись падает и помощник завершается
+		err = activity.RunHelper(os.Stdout)
 	default:
 		usage()
 		os.Exit(2)
@@ -133,6 +138,12 @@ func (service) Execute(_ []string, req <-chan svc.ChangeRequest, st chan<- svc.S
 		return true, 1
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	if exe, err := os.Executable(); err == nil {
+		tracker := activity.NewTracker()
+		r.Activity = tracker.Take
+		sup := &activity.Supervisor{Exe: exe, Tracker: tracker, Log: r.Log}
+		go sup.Run(ctx)
+	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)

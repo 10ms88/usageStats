@@ -35,25 +35,37 @@ export function computeReport({ device, day, tz, sessions, apps, rules, snapshot
   const dayRange = [bounds.start, bounds.end];
   const appsById = new Map(apps.map((a) => [a.id, a]));
 
-  // интервалы работы каждой программы в пределах дня
+  // интервалы работы каждой программы в пределах дня и активное время (окно на переднем плане)
   const byApp = new Map();
-  for (const s of sessions) {
-    const iv = clip([fromUtc(s.started_at), fromUtc(s.last_seen_at)], dayRange);
+  const activeByApp = new Map();
+  const titleByApp = new Map();
+  let hasActivity = false;
+  for (const s of [...sessions].sort((a, b) => a.last_seen_at.localeCompare(b.last_seen_at))) {
+    const full = [fromUtc(s.started_at), fromUtc(s.last_seen_at)];
+    const iv = clip(full, dayRange);
     if (iv[1] <= iv[0]) continue;
     if (!byApp.has(s.app_id)) byApp.set(s.app_id, []);
     byApp.get(s.app_id).push(iv);
+    if (s.active_seconds > 0) {
+      hasActivity = true;
+      // сессия через полночь: активное время делим пропорционально
+      const share = (iv[1] - iv[0]) / (full[1] - full[0]);
+      activeByApp.set(s.app_id, (activeByApp.get(s.app_id) ?? 0) + (s.active_seconds * share) / 60);
+    }
+    if (s.last_title) titleByApp.set(s.app_id, s.last_title);
   }
   const category = (id) => appsById.get(id)?.category || 'other';
   const visibleIds = [...byApp.keys()].filter((id) => category(id) !== 'system');
 
-  const intervalsFor = (rule) => {
-    const ids = rule.app_id ? [rule.app_id] : rule.category ? visibleIds.filter((id) => category(id) === rule.category) : visibleIds;
-    return mergeIntervals(ids.flatMap((id) => byApp.get(id) || []));
-  };
+  const idsFor = (rule) => (rule.app_id ? [rule.app_id] : rule.category ? visibleIds.filter((id) => category(id) === rule.category) : visibleIds);
+  // активное время разных программ не пересекается (активно одно окно), поэтому его можно складывать
+  const intervalsFor = (rule) => mergeIntervals(idsFor(rule).flatMap((id) => byApp.get(id) || []));
+  const activeFor = (rule) => idsFor(rule).reduce((sum, id) => sum + (activeByApp.get(id) ?? 0), 0);
 
   const ruleStatus = rules.map((rule) => {
     const ivs = intervalsFor(rule);
-    const used = totalMinutes(ivs);
+    // если помощник присылает активное окно — лимит считается по реальному использованию
+    const used = hasActivity ? activeFor(rule) : totalMinutes(ivs);
     const over = rule.limit_minutes != null && used > rule.limit_minutes;
     let outside = 0;
     if (rule.allowed_from && rule.allowed_to) {
@@ -75,21 +87,30 @@ export function computeReport({ device, day, tz, sessions, apps, rules, snapshot
   const appLimit = new Map(rules.filter((r) => r.app_id && r.limit_minutes != null).map((r) => [r.app_id, r.limit_minutes]));
   const appRows = visibleIds
     .map((id) => {
-      const minutes = Math.round(totalMinutes(byApp.get(id)));
+      const open = Math.round(totalMinutes(byApp.get(id)));
+      const active = hasActivity ? Math.round(activeByApp.get(id) ?? 0) : null;
+      const minutes = active ?? open; // главное число: активное время, если оно известно
       const limit = appLimit.get(id) ?? null;
-      return { id, product: appName(appsById.get(id), id), category: category(id), minutes, limit_minutes: limit, over: limit != null && minutes > limit };
+      return {
+        id, product: appName(appsById.get(id), id), category: category(id), minutes, open_minutes: open, active_minutes: active,
+        title: titleByApp.get(id) ?? null, limit_minutes: limit, over: limit != null && minutes > limit,
+      };
     })
-    .filter((r) => r.minutes > 0)
-    .sort((a, b) => b.minutes - a.minutes);
+    .filter((r) => r.open_minutes > 0 || r.minutes > 0)
+    .sort((a, b) => b.minutes - a.minutes || b.open_minutes - a.open_minutes);
 
-  const catMinutes = new Map();
+  const catIds = new Map();
   for (const id of visibleIds) {
     const c = category(id);
-    if (!catMinutes.has(c)) catMinutes.set(c, []);
-    catMinutes.get(c).push(...byApp.get(id));
+    if (!catIds.has(c)) catIds.set(c, []);
+    catIds.get(c).push(id);
   }
-  const categories = [...catMinutes]
-    .map(([c, ivs]) => ({ category: c, label: CATEGORIES[c] || c, minutes: Math.round(totalMinutes(ivs)) }))
+  const categories = [...catIds]
+    .map(([c, ids]) => ({
+      category: c,
+      label: CATEGORIES[c] || c,
+      minutes: Math.round(hasActivity ? ids.reduce((sum, id) => sum + (activeByApp.get(id) ?? 0), 0) : totalMinutes(ids.flatMap((id) => byApp.get(id)))),
+    }))
     .filter((c) => c.minutes > 0)
     .sort((a, b) => b.minutes - a.minutes);
 
@@ -107,7 +128,11 @@ export function computeReport({ device, day, tz, sessions, apps, rules, snapshot
     .filter((a) => a.category !== 'system' && byApp.has(a.id) && fromUtc(a.first_seen_at) >= bounds.start && fromUtc(a.first_seen_at) < bounds.end)
     .map((a) => ({ id: a.id, product: appName(a, a.id), first_seen: localHHMM(fromUtc(a.first_seen_at), tz) }));
 
-  const report = { device: { id: device.id, name: device.name }, day, online, apps: appRows, categories, new_apps: newApps, rules: ruleStatus };
+  const activeTotal = hasActivity ? Math.round(visibleIds.reduce((sum, id) => sum + (activeByApp.get(id) ?? 0), 0)) : null;
+  const report = {
+    device: { id: device.id, name: device.name }, day, online, has_activity: hasActivity, active_minutes: activeTotal,
+    apps: appRows, categories, new_apps: newApps, rules: ruleStatus,
+  };
   report.text = reportText(report);
   return report;
 }
@@ -116,9 +141,12 @@ export function computeReport({ device, day, tz, sessions, apps, rules, snapshot
 export function reportText(r) {
   const lines = [`${r.device.name}, ${formatDay(r.day)}`];
   lines.push(r.online ? `Включён: ${r.online.from}–${r.online.to} (${formatMinutes(r.online.minutes)})` : 'Компьютер не включался');
-  if (r.apps.length) {
+  if (r.has_activity) lines.push(`Активно за компьютером: ${formatMinutes(r.active_minutes)}`);
+  // с данными об активном окне — только программы, которыми пользовались
+  const top = r.has_activity ? r.apps.filter((a) => a.minutes >= 1) : r.apps;
+  if (top.length) {
     lines.push('', 'Топ программ:');
-    for (const a of r.apps.slice(0, 7)) {
+    for (const a of top.slice(0, 7)) {
       const limit = a.limit_minutes != null ? ` (лимит ${formatMinutes(a.limit_minutes)}${a.over ? ', превышен' : ''})` : '';
       lines.push(`• ${a.product} — ${formatMinutes(a.minutes)}${limit}`);
     }

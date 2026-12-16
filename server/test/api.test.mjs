@@ -142,3 +142,40 @@ test('первый снимок после установки агента не 
   const r = (await t.call('GET', `/api/devices/${dev.device_id}/report?day=2026-12-16`)).body;
   assert.deepEqual(r.apps.map((a) => [a.id, a.minutes]), [['chrome.exe', 10]]);
 });
+
+test('активное окно: активное время, лимиты по нему и текущее окно', async (ctx) => {
+  ctx.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-16T15:12:00+03:00') });
+  const t = setup();
+  const dev = await pairDevice(t);
+  const auth = { Authorization: `Bearer ${dev.token}` };
+  await t.call('POST', '/api/rules', { device_id: dev.device_id, app_id: 'minecraft.exe', limit_minutes: 20 });
+  let seq = 0;
+  // 14:00–15:10: Minecraft и Chrome открыты всё время, но активен Minecraft 4 мин из 5, Chrome — 1 мин
+  for (const hhmm of every5('14:00', '15:10')) {
+    const snap = snapshot(dev.device_id, ++seq, msk(hhmm), [['Minecraft.exe', msk('13:50'), 'Minecraft'], ['chrome.exe', msk('13:50'), 'Google Chrome']]);
+    snap.processes[0].foreground_seconds = 240;
+    snap.processes[0].foreground = hhmm === '15:10';
+    if (hhmm === '15:10') snap.processes[0].window_title = 'Minecraft 1.21';
+    snap.processes[1].foreground_seconds = 60;
+    snap.processes[1].window_title = 'YouTube — Google Chrome';
+    assert.equal((await t.call('POST', '/api/v1/snapshots', snap, auth)).status, 202);
+  }
+  const r = (await t.call('GET', `/api/devices/${dev.device_id}/report?day=2026-12-16`)).body;
+  assert.equal(r.has_activity, true);
+  const mc = r.apps.find((a) => a.id === 'minecraft.exe');
+  // 14 снимков с активностью (первый снимок — без прошлого, его секунды тоже считаются)
+  assert.equal(mc.active_minutes, 60);
+  assert.equal(mc.open_minutes, 75); // первый снимок покрывает 5 минут: 13:55–15:10
+  assert.equal(mc.minutes, 60);
+  assert.equal(mc.over, true);
+  assert.equal(mc.title, 'Minecraft 1.21');
+  assert.equal(r.apps.find((a) => a.id === 'chrome.exe').active_minutes, 15);
+  assert.equal(r.apps.find((a) => a.id === 'chrome.exe').title, 'YouTube — Google Chrome');
+  assert.equal(r.active_minutes, 75);
+  assert.match(r.text, /Активно за компьютером: 1 ч 15 мин/);
+  assert.match(r.text, /Minecraft — 1 ч \(лимит 20 мин, превышен\)/);
+  const devs = (await t.call('GET', '/api/devices')).body;
+  assert.equal(devs[0].active_app, 'Minecraft');
+  assert.equal(devs[0].active_title, 'Minecraft 1.21');
+  assert.equal(devs[0].has_helper, true);
+});

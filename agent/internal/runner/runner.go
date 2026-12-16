@@ -9,6 +9,7 @@ import (
 	"log"
 	"time"
 
+	"github.com/parentscontrol/agent/internal/activity"
 	"github.com/parentscontrol/agent/internal/buffer"
 	"github.com/parentscontrol/agent/internal/collector"
 	"github.com/parentscontrol/agent/internal/config"
@@ -40,8 +41,10 @@ type Runner struct {
 	Collect func() (*collector.Result, error)
 	Sender  Sender
 	Buffer  *buffer.Buffer
-	Log     *log.Logger
-	Now     func() time.Time
+	// Activity — активность окон с прошлого снимка по PID (nil — помощника нет).
+	Activity func(now time.Time) map[uint32]activity.Usage
+	Log      *log.Logger
+	Now      func() time.Time
 
 	authWarned bool
 }
@@ -83,6 +86,9 @@ func (r *Runner) Capture() error {
 	if err != nil {
 		return err
 	}
+	if r.Activity != nil {
+		ApplyActivity(res, r.Activity(r.now()))
+	}
 	seq, err := config.NextSeq(r.Dir)
 	if err != nil {
 		return err
@@ -92,6 +98,20 @@ func (r *Runner) Capture() error {
 		return err
 	}
 	return r.Buffer.Put(seq, body)
+}
+
+// ApplyActivity переносит активность окон в список процессов.
+func ApplyActivity(res *collector.Result, usage map[uint32]activity.Usage) {
+	for i := range res.Processes {
+		p := &res.Processes[i]
+		u, ok := usage[p.PID]
+		if !ok {
+			continue
+		}
+		p.ForegroundSeconds = u.Seconds
+		p.Foreground = u.Current
+		p.WindowTitle = u.Title
+	}
 }
 
 // Build формирует JSON снимка.

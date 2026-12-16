@@ -12,14 +12,16 @@ type Session struct {
 
 // Process — запущенный процесс в пользовательском сеансе.
 type Process struct {
-	PID         uint32 `json:"pid"`
-	Name        string `json:"name"`
-	Path        string `json:"path,omitempty"`
-	SessionID   uint32 `json:"session_id"`
-	StartedAt   string `json:"started_at,omitempty"`
-	Product     string `json:"product,omitempty"`
-	Foreground  bool   `json:"foreground,omitempty"`
-	WindowTitle string `json:"window_title,omitempty"`
+	PID       uint32 `json:"pid"`
+	Name      string `json:"name"`
+	Path      string `json:"path,omitempty"`
+	SessionID uint32 `json:"session_id"`
+	StartedAt string `json:"started_at,omitempty"`
+	Product   string `json:"product,omitempty"`
+	// Заполняются по данным помощника в сеансе пользователя (пакет activity).
+	Foreground        bool   `json:"foreground,omitempty"`         // окно активно в момент снимка
+	ForegroundSeconds int    `json:"foreground_seconds,omitempty"` // секунд на переднем плане с прошлого снимка
+	WindowTitle       string `json:"window_title,omitempty"`
 }
 
 // Result — то, что собрано за один снимок.

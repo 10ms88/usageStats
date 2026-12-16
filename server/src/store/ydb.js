@@ -24,6 +24,9 @@ export const SCHEMA = [
     last_snapshot_at Utf8,
     last_seq Int64 NOT NULL,
     agent_version Utf8,
+    active_app Utf8,
+    active_title Utf8,
+    activity_at Utf8,
     PRIMARY KEY (id),
     INDEX idx_token GLOBAL ON (token_hash)
   )`,
@@ -68,6 +71,8 @@ export const SCHEMA = [
     last_seen_at Utf8 NOT NULL,
     win_user Utf8,
     foreground_minutes Int32 NOT NULL,
+    active_seconds Int32,
+    last_title Utf8,
     PRIMARY KEY (device_id, app_id, started_at),
     INDEX idx_seen GLOBAL ON (device_id, last_seen_at)
   )`,
@@ -94,7 +99,14 @@ export const SCHEMA = [
 ];
 
 // Колонки, добавленные после первого выпуска: [таблица, колонка, ALTER TABLE ...]
-export const MIGRATIONS = [];
+export const MIGRATIONS = [
+  // активное окно (помощник в сеансе пользователя, агент 0.2.0)
+  ['devices', 'active_app', 'ALTER TABLE devices ADD COLUMN active_app Utf8'],
+  ['devices', 'active_title', 'ALTER TABLE devices ADD COLUMN active_title Utf8'],
+  ['devices', 'activity_at', 'ALTER TABLE devices ADD COLUMN activity_at Utf8'],
+  ['app_sessions', 'active_seconds', 'ALTER TABLE app_sessions ADD COLUMN active_seconds Int32'],
+  ['app_sessions', 'last_title', 'ALTER TABLE app_sessions ADD COLUMN last_title Utf8'],
+];
 
 // ---------- значения ----------
 
@@ -120,6 +132,8 @@ const sessionStruct = (s) =>
     last_seen_at: txt(s.last_seen_at),
     win_user: optTxt(s.win_user),
     foreground_minutes: i32(s.foreground_minutes ?? 0),
+    active_seconds: optI32(s.active_seconds),
+    last_title: optTxt(s.last_title),
   });
 
 // ---------- хранилище ----------
@@ -162,9 +176,11 @@ export async function createYdbStore({ connectionString, credentialsProvider }) 
       return rows(await sql`SELECT * FROM devices VIEW idx_token WHERE token_hash = ${txt(hash)}`)[0] ?? null;
     },
     async upsertDevice(d) {
-      await sql`UPSERT INTO devices (id, name, token_hash, created_at, last_seen_at, last_snapshot_at, last_seq, agent_version)
+      await sql`UPSERT INTO devices (id, name, token_hash, created_at, last_seen_at, last_snapshot_at, last_seq, agent_version,
+          active_app, active_title, activity_at)
         VALUES (${txt(d.id)}, ${txt(d.name)}, ${txt(d.token_hash)}, ${txt(d.created_at)}, ${optTxt(d.last_seen_at)},
-                ${optTxt(d.last_snapshot_at)}, ${i64(d.last_seq ?? 0)}, ${optTxt(d.agent_version)})`;
+                ${optTxt(d.last_snapshot_at)}, ${i64(d.last_seq ?? 0)}, ${optTxt(d.agent_version)},
+                ${optTxt(d.active_app)}, ${optTxt(d.active_title)}, ${optTxt(d.activity_at)})`;
     },
     async deleteDevice(id) {
       const d = txt(id);

@@ -27,7 +27,8 @@ function text(value, field, { required = false, max = 100 } = {}) {
   return v || null;
 }
 
-function deviceView(d, now) {
+function deviceView(d, now, appsById = new Map()) {
+  const online = !!d.last_seen_at && now - fromUtc(d.last_seen_at) < ONLINE_MS;
   return {
     id: d.id,
     name: d.name,
@@ -35,7 +36,11 @@ function deviceView(d, now) {
     last_seen_at: d.last_seen_at,
     last_snapshot_at: d.last_snapshot_at,
     agent_version: d.agent_version,
-    online: !!d.last_seen_at && now - fromUtc(d.last_seen_at) < ONLINE_MS,
+    online,
+    // окно на переднем плане в последнем снимке (только пока компьютер на связи)
+    active_app: online && d.active_app ? appsById.get(d.active_app)?.product || d.active_app : null,
+    active_title: online ? d.active_title ?? null : null,
+    has_helper: !!d.activity_at,
   };
 }
 
@@ -113,7 +118,8 @@ async function handleApi(request, { store, config }) {
   // ---------- компьютеры ----------
   if (path === '/api/devices' && method === 'GET') {
     const list = (await store.listDevices()).sort((a, b) => a.created_at.localeCompare(b.created_at));
-    return json(list.map((d) => deviceView(d, now)));
+    const appsById = new Map((await store.listApps()).map((a) => [a.id, a]));
+    return json(list.map((d) => deviceView(d, now, appsById)));
   }
   if (path === '/api/devices/pair-code' && method === 'POST') {
     const body = await readBody(request);

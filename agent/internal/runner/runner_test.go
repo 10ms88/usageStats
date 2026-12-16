@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/parentscontrol/agent/internal/activity"
 	"github.com/parentscontrol/agent/internal/buffer"
 	"github.com/parentscontrol/agent/internal/collector"
 	"github.com/parentscontrol/agent/internal/config"
@@ -115,5 +116,18 @@ func TestCollectErrorStillFlushes(t *testing.T) {
 	r.Tick(context.Background())
 	if len(s.got) != 1 || s.got[0].Seq != 7 {
 		t.Fatalf("%+v", s.got)
+	}
+}
+
+func TestActivityGoesIntoSnapshot(t *testing.T) {
+	s := &fakeSender{}
+	r := newRunner(t, s)
+	r.Activity = func(time.Time) map[uint32]activity.Usage {
+		return map[uint32]activity.Usage{10: {Seconds: 240, Title: "YouTube — Google Chrome", Current: true}}
+	}
+	r.Tick(context.Background())
+	p := s.got[0].Processes[0]
+	if p.ForegroundSeconds != 240 || !p.Foreground || p.WindowTitle != "YouTube — Google Chrome" {
+		t.Fatalf("%+v", p)
 	}
 }

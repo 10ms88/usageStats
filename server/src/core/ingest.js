@@ -45,8 +45,10 @@ export function parseSnapshot(body, deviceId, nowMs) {
     if (!isObj(p) || !int(p.pid) || !str(p.name, 260) || !p.name || !int(p.session_id)) bad('processes[]');
     if (!optStr(p.path, 1024) || !optStr(p.product, 256) || !optStr(p.window_title, 512)) bad('processes[]');
     if (p.started_at != null && !time(p.started_at)) bad('processes[].started_at');
+    if (p.foreground_seconds != null && (!int(p.foreground_seconds) || p.foreground_seconds > 3600)) bad('processes[].foreground_seconds');
     const out = { pid: p.pid, name: p.name, path: p.path || null, session_id: p.session_id, started_at: p.started_at || null, product: p.product?.trim() || null };
     if (p.foreground === true) out.foreground = true;
+    if (p.foreground_seconds > 0) out.foreground_seconds = p.foreground_seconds;
     if (p.window_title) out.window_title = p.window_title;
     return out;
   });
@@ -60,15 +62,19 @@ export function groupApps(snap) {
   for (const p of snap.processes) {
     const id = p.name.toLowerCase();
     const started = p.started_at ? Date.parse(p.started_at) : null;
-    const a = apps.get(id);
+    let a = apps.get(id);
     if (!a) {
-      apps.set(id, { id, product: p.product, path: p.path, started, user: users.get(p.session_id) ?? null, foreground: !!p.foreground });
+      a = { id, product: p.product, path: p.path, started, user: users.get(p.session_id) ?? null, foreground: false, activeSeconds: 0, title: null };
+      apps.set(id, a);
     } else {
       if (started != null && (a.started == null || started < a.started)) a.started = started;
       a.product ||= p.product;
       a.path ||= p.path;
-      a.foreground ||= !!p.foreground;
     }
+    a.activeSeconds += p.foreground_seconds ?? 0;
+    // заголовок активного сейчас окна важнее заголовка окна, которое было активно раньше
+    if (p.window_title && (p.foreground || !a.foreground)) a.title = p.window_title;
+    a.foreground ||= !!p.foreground;
   }
   return [...apps.values()];
 }
@@ -88,11 +94,13 @@ export function updateSessions({ deviceId, collectedMs, prevMs, groups, open }) 
   for (const g of groups) {
     const s = latest.get(g.id);
     if (s) {
-      const step = Math.min(collectedMs - fromUtc(s.last_seen_at), SESSION_GAP_MS) / 60000;
+      const active = (s.active_seconds ?? 0) + g.activeSeconds;
       changed.push({
         ...s,
         last_seen_at: toUtc(collectedMs),
-        foreground_minutes: s.foreground_minutes + (g.foreground ? Math.round(step) : 0),
+        active_seconds: active,
+        foreground_minutes: Math.round(active / 60),
+        last_title: g.title ?? s.last_title ?? null,
         win_user: s.win_user ?? g.user,
       });
       continue;
@@ -102,7 +110,16 @@ export function updateSessions({ deviceId, collectedMs, prevMs, groups, open }) 
     // время запуска процесса не говорит, сколько им пользовались до появления агента.
     const floor = prevMs ?? collectedMs - FIRST_SNAPSHOT_MS;
     const start = Math.min(Math.max(g.started ?? collectedMs, floor), collectedMs);
-    changed.push({ device_id: deviceId, app_id: g.id, started_at: toUtc(start), last_seen_at: toUtc(collectedMs), win_user: g.user, foreground_minutes: 0 });
+    changed.push({
+      device_id: deviceId,
+      app_id: g.id,
+      started_at: toUtc(start),
+      last_seen_at: toUtc(collectedMs),
+      win_user: g.user,
+      active_seconds: g.activeSeconds,
+      foreground_minutes: Math.round(g.activeSeconds / 60),
+      last_title: g.title,
+    });
   }
   return changed;
 }
@@ -126,6 +143,11 @@ export async function ingestSnapshot(store, device, body, { now = Date.now(), tz
   updated.last_snapshot_at = collected;
 
   const groups = groupApps(snap);
+  // активное окно прямо сейчас (есть, только если работает помощник в сеансе пользователя)
+  const current = groups.find((g) => g.foreground);
+  updated.active_app = current?.id ?? null;
+  updated.active_title = current?.title ?? null;
+  if (groups.some((g) => g.activeSeconds > 0 || g.foreground)) updated.activity_at = collected;
   const known = new Map((await store.listApps()).map((a) => [a.id, a]));
   for (const g of groups) {
     const a = known.get(g.id);

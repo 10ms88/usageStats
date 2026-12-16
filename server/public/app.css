@@ -55,3 +55,7 @@ code.cmd { display: block; padding: 10px; border-radius: 8px; background: var(--
 .login { max-width: 340px; margin: 12vh auto 0; }
 .login form { display: grid; gap: 10px; }
 .error { color: var(--danger); min-height: 1.4em; }
+.now { margin-top: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bar-name { min-width: 0; }
+details summary { cursor: pointer; }
