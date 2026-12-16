@@ -10,10 +10,37 @@ import { buildReport } from './report.js';
 import { CATEGORIES, isCategory } from './categories.js';
 import { exportBackup } from './backup.js';
 import { toUtc, fromUtc, localDay, dayBounds, isDay, isHHMM } from './time.js';
+import { RateLimiter, clientIp } from './ratelimit.js';
 
 export const DEFAULT_TZ = 'Europe/Moscow';
 export const newId = () => Date.now() * 1000 + Math.floor(Math.random() * 1000);
 const ONLINE_MS = 15 * 60000;
+
+// Лимиты на IP: неудачные входы, неверные коды подключения и неверные токены агентов.
+export function createLimits() {
+  return {
+    login: new RateLimiter({ limit: 10, windowMs: 15 * 60000 }),
+    register: new RateLimiter({ limit: 20, windowMs: 60 * 60000 }),
+    token: new RateLimiter({ limit: 30, windowMs: 10 * 60000 }),
+  };
+}
+
+function guard(limiter, key) {
+  if (limiter.blocked(key)) {
+    throw new HttpError(429, `Слишком много неудачных попыток, повторите через ${Math.ceil(limiter.retryAfter(key) / 60)} мин`);
+  }
+}
+
+/** Выполняет fn; при ошибке 401/403/400 засчитывает неудачную попытку для key. */
+async function counted(limiter, key, fn) {
+  guard(limiter, key);
+  try {
+    return await fn();
+  } catch (e) {
+    if (e instanceof HttpError && [400, 401, 403].includes(e.status)) limiter.hit(key);
+    throw e;
+  }
+}
 
 function text(value, field, { required = false, max = 100 } = {}) {
   if (value === undefined || value === null || value === '') {
@@ -80,20 +107,20 @@ function match(pattern, path) {
   return params;
 }
 
-async function handleApi(request, { store, config }) {
+async function handleApi(request, { store, config, limits }) {
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/+$/, '');
   const method = request.method;
   const tz = config.REPORT_TZ || DEFAULT_TZ;
   const now = Date.now();
+  const ip = clientIp(request);
 
   // ---------- агент ----------
   if (path === '/api/v1/devices/register' && method === 'POST') {
-    const body = await readBody(request);
-    return json(await registerDevice(store, body.code), 201);
+    return counted(limits.register, ip, async () => json(await registerDevice(store, (await readBody(request)).code), 201));
   }
   if (path === '/api/v1/snapshots' && method === 'POST') {
-    const device = await deviceFromRequest(store, request);
+    const device = await counted(limits.token, ip, () => deviceFromRequest(store, request));
     const body = await readBody(request);
     const result = await ingestSnapshot(store, device, body, { now, tz });
     return json(result, 202);
@@ -101,12 +128,14 @@ async function handleApi(request, { store, config }) {
 
   // ---------- вход ----------
   if (path === '/api/login' && method === 'POST') {
-    const body = await readBody(request);
-    if (!(await checkPassword(config, body.password))) {
-      await new Promise((r) => setTimeout(r, 500)); // замедляем перебор
-      throw new HttpError(401, 'Неверный пароль');
-    }
-    return json({ ok: true }, 200, { 'Set-Cookie': await createSessionCookie(config) });
+    return counted(limits.login, ip, async () => {
+      const body = await readBody(request);
+      if (!(await checkPassword(config, body.password))) {
+        await new Promise((r) => setTimeout(r, 500)); // замедляем перебор
+        throw new HttpError(401, 'Неверный пароль');
+      }
+      return json({ ok: true }, 200, { 'Set-Cookie': await createSessionCookie(config) });
+    });
   }
   if (path === '/api/logout' && method === 'POST') return json({ ok: true }, 200, { 'Set-Cookie': clearSessionCookie() });
   if (path === '/api/me' && method === 'GET') {
@@ -210,10 +239,10 @@ async function handleApi(request, { store, config }) {
   throw new HttpError(404, 'Не найдено');
 }
 
-export function createApi({ store, config }) {
+export function createApi({ store, config, limits = createLimits() }) {
   return async (request) => {
     try {
-      return await handleApi(request, { store, config });
+      return await handleApi(request, { store, config, limits });
     } catch (err) {
       if (err instanceof HttpError) return json({ error: err.message }, err.status);
       console.error(err);

@@ -15,6 +15,7 @@ import { createApp } from '../core/app.js';
 import { createYdbStore } from '../store/ydb.js';
 import { exportBackup, backupCounts } from '../core/backup.js';
 import { toUtc } from '../core/time.js';
+import { CLIENT_IP_HEADER } from '../core/ratelimit.js';
 
 // В CJS-сборке есть __dirname; в ESM (тесты) — import.meta.url.
 const here = typeof __dirname !== 'undefined' ? __dirname : dirname(fileURLToPath(import.meta.url));
@@ -74,6 +75,8 @@ export function toRequest(event) {
     if (Array.isArray(vs) && !headers.has(k)) for (const v of vs) headers.append(k, v);
   }
   if (Array.isArray(event.cookies) && event.cookies.length && !headers.has('cookie')) headers.set('cookie', event.cookies.join('; '));
+  // IP клиента берём только из контекста API Gateway: присланный клиентом заголовок затирается
+  headers.set(CLIENT_IP_HEADER, event.requestContext?.identity?.sourceIp || '');
 
   const qs = new URLSearchParams();
   const multi = event.multiValueQueryStringParameters || {};

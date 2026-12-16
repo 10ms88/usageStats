@@ -12,6 +12,7 @@ import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
 import { createApp } from './core/app.js';
 import { createMemoryStore } from './store/memory.js';
+import { CLIENT_IP_HEADER } from './core/ratelimit.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -41,9 +42,11 @@ createServer(async (req, res) => {
   try {
     const url = `http://${req.headers.host || `localhost:${port}`}${req.url}`;
     const hasBody = req.method !== 'GET' && req.method !== 'HEAD';
+    const headers = new Headers(Object.entries(req.headers).flatMap(([k, v]) => (Array.isArray(v) ? v.map((x) => [k, x]) : [[k, v]])));
+    headers.set(CLIENT_IP_HEADER, req.socket.remoteAddress || '');
     const request = new Request(url, {
       method: req.method,
-      headers: req.headers,
+      headers,
       body: hasBody ? Readable.toWeb(req) : undefined,
       duplex: hasBody ? 'half' : undefined,
     });

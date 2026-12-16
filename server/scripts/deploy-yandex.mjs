@@ -10,6 +10,7 @@
 //   4. Cloud Function parents-control (новая версия кода)
 //   5. таймер parents-control-nightly: копия данных и очистка старых снимков каждую ночь
 //   6. API Gateway parents-control (/ и /{proxy+} → функция)
+//   Функция ограничена 2 экземплярами и 10 одновременными запросами на зону (потолок расходов при наплыве).
 
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
@@ -19,6 +20,7 @@ import { yc, ycFind, NAME, SA_NAME, connectCloudYdb } from './yc.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const step = (s) => console.log(`\n▶ ${s}`);
+const SCALING = { instances: 2, requests: 10 };
 
 // ---------- секреты ----------
 const envFile = join(root, '.env.production');
@@ -135,6 +137,19 @@ const version = yc([
   '--environment', Object.entries(env).map(([k, v]) => `${k}=${v}`).join(','),
 ]);
 console.log('версия:', version.id);
+
+// Потолок расходов при наплыве запросов: не больше 2 экземпляров функции и 10 одновременных
+// запросов на зону. Лишние запросы получают 429 и не выполняются. Одному компьютеру нужен
+// 1 запрос в 5 минут, странице родителя — несколько одновременных.
+step('Ограничение масштабирования функции');
+yc([
+  'serverless', 'function', 'set-scaling-policy',
+  '--id', fn.id,
+  '--tag', '$latest',
+  '--zone-instances-limit', String(SCALING.instances),
+  '--zone-requests-limit', String(SCALING.requests),
+]);
+console.log(`экземпляров на зону: ${SCALING.instances}, одновременных запросов на зону: ${SCALING.requests}`);
 
 // ---------- ночной таймер ----------
 const TRIGGER = `${NAME}-nightly`;
