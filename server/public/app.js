@@ -1,6 +1,8 @@
 // Веб-страница родителя: чистый JS без сборки (как public/ в costs).
 // Все данные о программах приходят с компьютера ребёнка, поэтому выводятся только через textContent.
 
+import { createDashboard } from './dashboard.js';
+
 const $app = document.getElementById('app');
 const $tabs = document.getElementById('tabs');
 const $logout = document.getElementById('logout-btn');
@@ -347,7 +349,14 @@ async function loadDevices() {
   state.devices = await api('GET', '/api/devices');
 }
 
-const ROUTES = { '': reportView, rules: rulesView, apps: appsView, devices: devicesView };
+// ---------- дашборд ----------
+
+const dashboard = createDashboard({
+  h, api, show, state, formatMinutes, statusText, errorBox, loading, noDevices, currentDevice, loadDevices,
+  openReport: (day) => ((state.day = day), (location.hash = '#/')),
+});
+
+const ROUTES = { '': reportView, stats: dashboard.view, rules: rulesView, apps: appsView, devices: devicesView };
 
 function render() {
   const authed = state.me?.authenticated;
@@ -355,6 +364,7 @@ function render() {
   $logout.hidden = !authed;
   if (!authed) return loginView();
   const tab = location.hash.replace(/^#\/?/, '');
+  $app.classList.toggle('wide', tab === 'stats');
   for (const a of $tabs.querySelectorAll('a')) a.classList.toggle('active', (a.getAttribute('href').replace(/^#\/?/, '')) === tab);
   (ROUTES[tab] || reportView)().catch((e) => show(errorBox(e)));
 }
