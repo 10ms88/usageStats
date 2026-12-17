@@ -7,6 +7,7 @@ import { checkPassword, createSessionCookie, clearSessionCookie, isParent } from
 import { createPairCode, registerDevice, deviceFromRequest } from './devices.js';
 import { ingestSnapshot } from './ingest.js';
 import { buildReport } from './report.js';
+import { buildStats, STATS_PERIODS } from './stats.js';
 import { CATEGORIES, isCategory } from './categories.js';
 import { exportBackup } from './backup.js';
 import { toUtc, fromUtc, localDay, dayBounds, isDay, isHHMM } from './time.js';
@@ -199,6 +200,14 @@ async function handleApi(request, { store, config, limits, agentFile }) {
     const [report, alerts] = await Promise.all([buildReport(store, d, day, tz), store.listAlerts(d.id, day)]);
     alerts.sort((a, b) => a.created_at.localeCompare(b.created_at));
     return json({ ...report, alerts });
+  }
+  if ((p = match('/api/devices/:id/stats', path)) && method === 'GET') {
+    const d = await getDeviceOr404(store, p.id);
+    const to = url.searchParams.get('to') || localDay(now, tz);
+    if (!isDay(to)) throw new HttpError(400, 'День в формате ГГГГ-ММ-ДД');
+    const days = Number(url.searchParams.get('days') || 7);
+    if (!STATS_PERIODS.includes(days)) throw new HttpError(400, `Период: ${STATS_PERIODS.join(', ')} дней`);
+    return json(await buildStats(store, d, to, days, tz));
   }
   if ((p = match('/api/devices/:id/sessions', path)) && method === 'GET') {
     const d = await getDeviceOr404(store, p.id);
