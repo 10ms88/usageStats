@@ -199,6 +199,25 @@ async function reportView() {
     ? h('div.card', h('h2', 'По категориям'), h('div.bars', r.categories.map((c) => h('div.bar-row', h('span.bar-name', c.label), h('div.bar', h('i', { style: `width:${(c.minutes / max) * 100}%` })), h('span.bar-val', formatMinutes(c.minutes))))))
     : null;
 
+  // браузеры: что искали и какие страницы смотрели (по заголовкам вкладок)
+  const b = r.browsing;
+  const secLabel = (x) => (x.minutes >= 1 ? formatMinutes(x.minutes) : '<1 мин');
+  const pageMax = Math.max(1, ...(b?.pages ?? []).map((p) => p.seconds));
+  const pageRow = (p) => h('div.bar-row',
+    h('div.bar-name', { title: p.title }, p.title, h('div.small.muted', `${p.browser}, с ${p.first}`)),
+    h('div.bar', h('i', { style: `width:${(p.seconds / pageMax) * 100}%` })),
+    h('span.bar-val', secLabel(p)));
+  const web = b && (b.searches.length || b.pages.length)
+    ? h('div.card', h('h2', 'Поиск в интернете'),
+        b.searches.length
+          ? h('table', h('tbody', b.searches.map((s) => h('tr', h('td.muted', s.first), h('td', h('b', s.query)), h('td.small.muted', s.engine), h('td.small.muted', secLabel(s))))))
+          : h('p.muted', 'Поисковых запросов не было.'),
+        b.pages.length ? h('h2', { style: 'margin-top:16px' }, 'Страницы в браузере') : null,
+        b.pages.length ? h('div.bars', b.pages.slice(0, 15).map(pageRow)) : null,
+        b.pages.length > 15 ? h('details', { style: 'margin-top:10px' }, h('summary.muted.small', `Ещё страниц: ${b.pages_total - 15}`), h('div.bars', { style: 'margin-top:6px' }, b.pages.slice(15).map(pageRow))) : null,
+        h('p.small.muted', 'По заголовкам вкладок. Запросы видны, когда открыта страница с результатами поиска.'))
+    : null;
+
   const newApps = r.new_apps.length ? h('div.card', h('h2', 'Новые программы'), r.new_apps.map((a) => h('div', `${a.product} — впервые в ${a.first_seen}`))) : null;
 
   const rules = r.rules.length
@@ -212,7 +231,7 @@ async function reportView() {
   const copyBtn = h('button', { onclick: async () => { await navigator.clipboard.writeText(r.text); copyBtn.textContent = 'Скопировано'; } }, 'Копировать');
   const text = h('div.card', h('div.row.spread', h('h2', 'Текст отчёта'), copyBtn), h('pre.report', r.text));
 
-  show(deviceChips(reportView), header, alerts, apps, cats, rules, newApps, text);
+  show(deviceChips(reportView), header, alerts, apps, web, cats, rules, newApps, text);
 }
 
 // ---------- правила ----------

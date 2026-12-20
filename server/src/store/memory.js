@@ -13,6 +13,8 @@
 //   rule:        { id, device_id, app_id, category, limit_minutes, allowed_from, allowed_to, created_at }
 //                — лимит в минутах за день и/или разрешённое время «ЧЧ:ММ»; без app_id и category — на весь компьютер
 //   alert:       { device_id, rule_id, day, kind, created_at, message }  — тревога (kind: limit | time), одна в день
+//   page_time:   { device_id, day, app_id, title, seconds, first_at, last_at }  — активное время вкладки браузера
+//                за местный день (title — заголовок без хвоста браузера)
 
 export function createMemoryStore() {
   const devices = new Map();
@@ -22,6 +24,7 @@ export function createMemoryStore() {
   const sessions = new Map(); // `${device_id}|${app_id}|${started_at}`
   const rules = new Map();
   const alerts = new Map(); // `${device_id}|${rule_id}|${day}|${kind}`
+  const pageTimes = new Map(); // `${device_id}|${day}|${app_id}|${title}`
 
   const copy = (x) => (x ? { ...x } : null);
   const all = (map, filter = () => true) => [...map.values()].filter(filter).map(copy);
@@ -49,6 +52,7 @@ export function createMemoryStore() {
       for (const [k, s] of snapshots) if (s.device_id === id) snapshots.delete(k);
       for (const [k, r] of rules) if (r.device_id === id) rules.delete(k);
       for (const [k, a] of alerts) if (a.device_id === id) alerts.delete(k);
+      for (const [k, p] of pageTimes) if (p.device_id === id) pageTimes.delete(k);
     },
 
     // --- коды подключения ---
@@ -100,6 +104,20 @@ export function createMemoryStore() {
     },
     async listAllSessions() {
       return all(sessions);
+    },
+
+    // --- вкладки браузеров ---
+    async listPageTimes(deviceId, day) {
+      return all(pageTimes, (p) => p.device_id === deviceId && p.day === day);
+    },
+    async upsertPageTimes(list) {
+      for (const p of list) pageTimes.set(`${p.device_id}|${p.day}|${p.app_id}|${p.title}`, { ...p });
+    },
+    /** Удаляет вкладки за дни раньше day («ГГГГ-ММ-ДД»). */
+    async deletePageTimesBefore(day) {
+      let n = 0;
+      for (const [k, p] of pageTimes) if (p.day < day) pageTimes.delete(k), n++;
+      return n;
     },
 
     // --- правила ---
