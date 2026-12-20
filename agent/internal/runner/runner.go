@@ -129,6 +129,10 @@ func ApplyActivity(res *collector.Result, usage map[uint32]activity.Usage) {
 		p.ForegroundSeconds = u.Seconds
 		p.Foreground = u.Current
 		p.WindowTitle = u.Title
+		p.Titles = nil
+		for _, t := range u.Titles {
+			p.Titles = append(p.Titles, collector.TitleTime{Title: t.Title, Seconds: t.Seconds})
+		}
 	}
 }
 

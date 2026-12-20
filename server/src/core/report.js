@@ -2,6 +2,7 @@
 // Текст готовится так, чтобы позже его можно было без переделки отправить ботом MAX.
 
 import { CATEGORIES } from './categories.js';
+import { browsingReport } from './browsing.js';
 import {
   toUtc, fromUtc, dayBounds, localToMs, localHHMM, formatMinutes, formatDay, mergeIntervals, clip, totalMinutes,
 } from './time.js';
@@ -30,7 +31,7 @@ export function ruleTarget(rule, appsById) {
  * Считает отчёт по уже загруженным данным (без обращений к базе).
  * sessions — сессии устройства, пересекающие день; snapshotTimes — время снимков за день.
  */
-export function computeReport({ device, day, tz, sessions, apps, rules, snapshotTimes }) {
+export function computeReport({ device, day, tz, sessions, apps, rules, snapshotTimes, pageTimes = [] }) {
   const bounds = dayBounds(day, tz);
   const dayRange = [bounds.start, bounds.end];
   const appsById = new Map(apps.map((a) => [a.id, a]));
@@ -134,6 +135,7 @@ export function computeReport({ device, day, tz, sessions, apps, rules, snapshot
   const report = {
     device: { id: device.id, name: device.name }, day, online, has_activity: hasActivity, active_minutes: activeTotal,
     apps: appRows, categories, new_apps: newApps, rules: ruleStatus,
+    browsing: browsingReport(pageTimes, (id) => appName(appsById.get(id), id), (utc) => localHHMM(fromUtc(utc), tz)),
   };
   report.text = reportText(report);
   return report;
@@ -152,6 +154,11 @@ export function reportText(r) {
       const limit = a.limit_minutes != null ? ` (лимит ${formatMinutes(a.limit_minutes)}${a.over ? ', превышен' : ''})` : '';
       lines.push(`• ${a.product} — ${formatMinutes(a.minutes)}${limit}`);
     }
+  }
+  if (r.browsing?.searches.length) {
+    lines.push('', 'Искали в интернете:');
+    for (const s of r.browsing.searches.slice(0, 15)) lines.push(`• ${s.first} «${s.query}» (${s.engine})`);
+    if (r.browsing.searches.length > 15) lines.push(`… и ещё ${r.browsing.searches.length - 15}`);
   }
   if (r.new_apps.length) {
     lines.push('', `Новые программы: ${r.new_apps.map((a) => `${a.product} (впервые в ${a.first_seen})`).join(', ')}`);
@@ -181,11 +188,12 @@ export function alertMessage(s, kind) {
 /** Загружает данные из хранилища и строит отчёт. */
 export async function buildReport(store, device, day, tz) {
   const { start, end } = dayBounds(day, tz);
-  const [sessions, apps, rules, snapshotTimes] = await Promise.all([
+  const [sessions, apps, rules, snapshotTimes, pageTimes] = await Promise.all([
     store.listSessions(device.id, toUtc(start), toUtc(end)),
     store.listApps(),
     store.listRules(device.id),
     store.listSnapshotTimes(device.id, toUtc(start), toUtc(end)),
+    store.listPageTimes(device.id, day),
   ]);
-  return computeReport({ device, day, tz, sessions, apps, rules, snapshotTimes });
+  return computeReport({ device, day, tz, sessions, apps, rules, snapshotTimes, pageTimes });
 }

@@ -23,6 +23,8 @@ import { CLIENT_IP_HEADER } from '../core/ratelimit.js';
 const here = typeof __dirname !== 'undefined' ? __dirname : dirname(fileURLToPath(import.meta.url));
 
 const SNAPSHOT_TTL_DAYS = 30;
+/** Вкладки браузеров и поисковые запросы хранятся дольше снимков: они нужны в отчётах за прошлые дни. */
+const PAGE_TTL_DAYS = 90;
 
 /**
  * IAM-токен сервисного аккаунта функции. Платформа передаёт его в context.token
@@ -147,14 +149,15 @@ async function runBackup(store) {
   return key;
 }
 
-/** Ночной таймер: резервная копия и удаление сырых снимков старше 30 дней. */
+/** Ночной таймер: резервная копия, удаление сырых снимков старше 30 дней и вкладок старше 90. */
 async function runNightly() {
   const { store } = await getApp();
   const key = await runBackup(store); // ошибка → платформа повторит вызов
   try {
     const n = await store.deleteSnapshotsBefore(toUtc(Date.now() - SNAPSHOT_TTL_DAYS * 24 * 3600000));
     await store.deleteExpiredPairCodes(toUtc(Date.now()));
-    console.log(`удалено старых снимков: ${n}`);
+    const pages = await store.deletePageTimesBefore(new Date(Date.now() - PAGE_TTL_DAYS * 24 * 3600000).toISOString().slice(0, 10));
+    console.log(`удалено старых снимков: ${n}, вкладок: ${pages}`);
   } catch (e) {
     console.error('очистка старых снимков: ошибка', e);
   }

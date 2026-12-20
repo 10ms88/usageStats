@@ -55,10 +55,10 @@ createServer(async (req, res) => {
       duplex: hasBody ? 'half' : undefined,
     });
     const response = await app(request);
-    const headers = Object.fromEntries(response.headers);
+    const out = Object.fromEntries(response.headers);
     const cookies = response.headers.getSetCookie();
-    if (cookies.length) headers['set-cookie'] = cookies;
-    res.writeHead(response.status, headers);
+    if (cookies.length) out['set-cookie'] = cookies;
+    res.writeHead(response.status, out);
     res.end(Buffer.from(await response.arrayBuffer()));
   } catch (e) {
     console.error(e);
