@@ -15,6 +15,7 @@ export const MAX_API = 'https://platform-api2.max.ru';
 /** Наибольшая длина текста одного сообщения. */
 export const MAX_TEXT = 4000;
 const TIMEOUT_MS = 10_000;
+const PAUSE_MS = 600; // MAX принимает не больше двух сообщений в секунду в один чат
 
 /** Сертификаты из папки (.crt, .cer, .pem; PEM или DER) в виде PEM. Нет папки или файлов — пустой список. */
 export function loadCerts(dir) {
@@ -95,7 +96,10 @@ export function createMaxClient({ token, certs = [], baseUrl = MAX_API, timeoutM
     updates: (marker, timeoutSec = 30) =>
       call('GET', '/updates', { params: { marker, timeout: timeoutSec }, timeout: (timeoutSec + 10) * 1000 }),
     async send(chatId, text) {
-      for (const part of splitText(text)) await call('POST', '/messages', { params: { chat_id: chatId }, body: { text: part } });
+      for (const [i, part] of splitText(text).entries()) {
+        if (i) await new Promise((r) => setTimeout(r, PAUSE_MS));
+        await call('POST', '/messages', { params: { chat_id: chatId }, body: { text: part } });
+      }
     },
   };
 }
