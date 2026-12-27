@@ -41,3 +41,22 @@ func TestTrackerCapsLongGaps(t *testing.T) {
 		t.Fatalf("%+v", got[5])
 	}
 }
+
+func TestTrackerTimePerTitle(t *testing.T) {
+	tr := NewTracker()
+	t0 := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	at := func(sec int) time.Time { return t0.Add(time.Duration(sec) * time.Second) }
+	tr.Observe(1, Sample{PID: 7, Title: "кейкапы — Яндекс: нашлось 2 млн результатов"}, at(0))
+	tr.Observe(1, Sample{PID: 7, Title: "Кейкапы купить на OZON"}, at(4))
+	tr.Observe(1, Sample{PID: 7, Title: "Кейкапы купить на OZON"}, at(6))
+	tr.Observe(1, Sample{PID: 7, Title: "Кейкапы купить на OZON"}, at(10))
+	tr.Observe(1, Sample{PID: 7, Title: "кейкапы — Яндекс: нашлось 2 млн результатов"}, at(12))
+	tr.Observe(1, Sample{PID: 7, Title: "x"}, at(14))
+	got := tr.Take(at(14))[7]
+	if got.Seconds != 14 || len(got.Titles) != 2 {
+		t.Fatalf("%+v", got)
+	}
+	if got.Titles[0] != (TitleTime{"Кейкапы купить на OZON", 8}) || got.Titles[1] != (TitleTime{"кейкапы — Яндекс: нашлось 2 млн результатов", 6}) {
+		t.Fatalf("%+v", got.Titles)
+	}
+}

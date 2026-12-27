@@ -5,6 +5,7 @@ import { HttpError } from './http.js';
 import { defaultCategory } from './categories.js';
 import { buildReport, alertMessage } from './report.js';
 import { toUtc, fromUtc, localDay } from './time.js';
+import { pageTimes, mergePageTimes } from './browsing.js';
 import { classifyGap, gapAlert, readHealth, writeHealth } from './health.js';
 
 export const PROTOCOL = 1;
@@ -47,10 +48,17 @@ export function parseSnapshot(body, deviceId, nowMs) {
     if (!optStr(p.path, 1024) || !optStr(p.product, 256) || !optStr(p.window_title, 512)) bad('processes[]');
     if (p.started_at != null && !time(p.started_at)) bad('processes[].started_at');
     if (p.foreground_seconds != null && (!int(p.foreground_seconds) || p.foreground_seconds > 3600)) bad('processes[].foreground_seconds');
+    if (p.titles != null && (!Array.isArray(p.titles) || p.titles.length > 50)) bad('processes[].titles');
     const out = { pid: p.pid, name: p.name, path: p.path || null, session_id: p.session_id, started_at: p.started_at || null, product: p.product?.trim() || null };
     if (p.foreground === true) out.foreground = true;
     if (p.foreground_seconds > 0) out.foreground_seconds = p.foreground_seconds;
     if (p.window_title) out.window_title = p.window_title;
+    if (p.titles?.length) {
+      out.titles = p.titles.map((t) => {
+        if (!isObj(t) || !str(t.title, 512) || !int(t.seconds) || t.seconds > 3600) bad('processes[].titles[]');
+        return { title: t.title, seconds: t.seconds };
+      });
+    }
     return out;
   });
   // здоровье агента (0.4.0+): загрузка Windows, время во сне, запуск службы
@@ -166,17 +174,29 @@ export async function ingestSnapshot(store, device, body, { now = Date.now(), tz
   updated.active_title = current?.title ?? null;
   if (groups.some((g) => g.activeSeconds > 0 || g.foreground)) updated.activity_at = collected;
   const known = new Map((await store.listApps()).map((a) => [a.id, a]));
+  const categoryOf = new Map();
   for (const g of groups) {
     const a = known.get(g.id);
     if (!a) {
-      await store.upsertApp({ id: g.id, product: g.product, category: defaultCategory(g.id, g.path, g.product), path: g.path, first_seen_at: collected });
+      const category = defaultCategory(g.id, g.path, g.product);
+      categoryOf.set(g.id, category);
+      await store.upsertApp({ id: g.id, product: g.product, category, path: g.path, first_seen_at: collected });
     } else {
       const product = a.product || g.product;
       const path = a.path || g.path;
       // «Другое» — категория по умолчанию: если список системных пополнился, программа уходит туда
       const category = a.category === 'other' && defaultCategory(g.id, path, product) === 'system' ? 'system' : a.category;
+      categoryOf.set(g.id, category);
       if (product !== a.product || path !== a.path || category !== a.category) await store.upsertApp({ ...a, product, path, category });
     }
+  }
+
+  // вкладки браузеров: время по заголовкам за местный день
+  const pages = pageTimes(snap, (id) => categoryOf.get(id) === 'browsers');
+  if (pages.length) {
+    const day = localDay(collectedMs, tz);
+    const existing = await store.listPageTimes(device.id, day);
+    await store.upsertPageTimes(mergePageTimes({ deviceId: device.id, day, at: collected, existing, entries: pages }));
   }
 
   const open = await store.listSessions(device.id, toUtc(collectedMs - SESSION_GAP_MS), toUtc(collectedMs + 1000));

@@ -97,6 +97,18 @@ export const SCHEMA = [
     message Utf8 NOT NULL,
     PRIMARY KEY (device_id, rule_id, day, kind)
   )`,
+  // активное время вкладок браузеров за местный день (агент 0.5.0; для старых агентов — по заголовку окна)
+  `CREATE TABLE IF NOT EXISTS page_times (
+    device_id Utf8 NOT NULL,
+    day Utf8 NOT NULL,
+    app_id Utf8 NOT NULL,
+    title Utf8 NOT NULL,
+    seconds Int32 NOT NULL,
+    first_at Utf8 NOT NULL,
+    last_at Utf8 NOT NULL,
+    PRIMARY KEY (device_id, day, app_id, title),
+    INDEX idx_day GLOBAL ON (day)
+  )`,
 ];
 
 // Колонки, добавленные после первого выпуска: [таблица, колонка, ALTER TABLE ...]
@@ -137,6 +149,17 @@ const sessionStruct = (s) =>
     foreground_minutes: i32(s.foreground_minutes ?? 0),
     active_seconds: optI32(s.active_seconds),
     last_title: optTxt(s.last_title),
+  });
+
+const pageStruct = (p) =>
+  new Struct({
+    device_id: txt(p.device_id),
+    day: txt(p.day),
+    app_id: txt(p.app_id),
+    title: txt(p.title),
+    seconds: i32(p.seconds),
+    first_at: txt(p.first_at),
+    last_at: txt(p.last_at),
   });
 
 // ---------- хранилище ----------
@@ -193,6 +216,7 @@ export async function createYdbStore({ connectionString, credentialsProvider }) 
         await tx`DELETE FROM snapshot_payloads WHERE device_id = ${d}`;
         await tx`DELETE FROM rules WHERE device_id = ${d}`;
         await tx`DELETE FROM alerts_sent WHERE device_id = ${d}`;
+        await tx`DELETE FROM page_times WHERE device_id = ${d}`;
         await tx`DELETE FROM devices WHERE id = ${d}`;
       });
     },
@@ -268,6 +292,28 @@ export async function createYdbStore({ connectionString, credentialsProvider }) 
     },
     async listAllSessions() {
       return rows(await sql`SELECT * FROM app_sessions`);
+    },
+
+    // --- вкладки браузеров ---
+    async listPageTimes(deviceId, day) {
+      return rows(await sql`SELECT * FROM page_times WHERE device_id = ${txt(deviceId)} AND day = ${txt(day)}`);
+    },
+    async upsertPageTimes(list) {
+      for (let i = 0; i < list.length; i += 200) {
+        const batch = new List(...list.slice(i, i + 200).map(pageStruct));
+        await sql`UPSERT INTO page_times SELECT * FROM AS_TABLE(${batch})`;
+      }
+    },
+    async deletePageTimesBefore(day) {
+      let total = 0;
+      for (;;) {
+        const old = rows(await sql`SELECT device_id, day, app_id, title FROM page_times VIEW idx_day WHERE day < ${txt(day)} LIMIT 500`);
+        if (!old.length) break;
+        const keys = new List(...old.map((r) => new Struct({ device_id: txt(r.device_id), day: txt(r.day), app_id: txt(r.app_id), title: txt(r.title) })));
+        await sql`DELETE FROM page_times ON SELECT * FROM AS_TABLE(${keys})`;
+        total += old.length;
+      }
+      return total;
     },
 
     // --- правила ---

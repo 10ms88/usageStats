@@ -22,6 +22,14 @@ type Process struct {
 	Foreground        bool   `json:"foreground,omitempty"`         // окно активно в момент снимка
 	ForegroundSeconds int    `json:"foreground_seconds,omitempty"` // секунд на переднем плане с прошлого снимка
 	WindowTitle       string `json:"window_title,omitempty"`
+	// Titles — активное время по заголовкам окна (вкладки браузера) с прошлого снимка (агент 0.5.0).
+	Titles []TitleTime `json:"titles,omitempty"`
+}
+
+// TitleTime — сколько секунд было активным окно с этим заголовком.
+type TitleTime struct {
+	Title   string `json:"title"`
+	Seconds int    `json:"seconds"`
 }
 
 // Result — то, что собрано за один снимок.

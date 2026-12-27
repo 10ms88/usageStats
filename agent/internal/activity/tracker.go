@@ -4,6 +4,7 @@
 package activity
 
 import (
+	"sort"
 	"sync"
 	"time"
 )
@@ -17,6 +18,8 @@ const (
 	Fresh = 30 * time.Second
 	// MaxTitle — заголовок окна обрезается до стольких символов.
 	MaxTitle = 512
+	// MaxTitles — сколько заголовков с наибольшим временем сообщать по одному процессу за снимок.
+	MaxTitles = 20
 )
 
 // Sample — одно сообщение помощника.
@@ -31,6 +34,14 @@ type Usage struct {
 	Seconds int
 	Title   string
 	Current bool // окно активно прямо сейчас
+	// Titles — сколько секунд было активным окно с каждым заголовком (вкладки браузера), больше времени — раньше.
+	Titles []TitleTime
+}
+
+// TitleTime — активное время окна с одним заголовком.
+type TitleTime struct {
+	Title   string
+	Seconds int
 }
 
 type sessionState struct {
@@ -45,8 +56,9 @@ type Tracker struct {
 }
 
 type acc struct {
-	dur   time.Duration
-	title string
+	dur    time.Duration
+	title  string
+	titles map[string]time.Duration
 }
 
 func NewTracker() *Tracker {
@@ -71,11 +83,14 @@ func (t *Tracker) Observe(session uint32, s Sample, at time.Time) {
 		if step > 0 {
 			a := t.usage[st.last.PID]
 			if a == nil {
-				a = &acc{}
+				a = &acc{titles: map[string]time.Duration{}}
 				t.usage[st.last.PID] = a
 			}
 			a.dur += step
 			a.title = st.last.Title
+			if st.last.Title != "" {
+				a.titles[st.last.Title] += step
+			}
 		}
 	}
 	st.last, st.lastAt = s, at
@@ -96,7 +111,7 @@ func (t *Tracker) Take(now time.Time) map[uint32]Usage {
 	for pid, a := range t.usage {
 		sec := int(a.dur.Round(time.Second) / time.Second)
 		if sec > 0 {
-			out[pid] = Usage{Seconds: sec, Title: a.title}
+			out[pid] = Usage{Seconds: sec, Title: a.title, Titles: topTitles(a.titles)}
 		}
 	}
 	for _, st := range t.sessions {
@@ -108,6 +123,26 @@ func (t *Tracker) Take(now time.Time) map[uint32]Usage {
 		}
 	}
 	t.usage = map[uint32]*acc{}
+	return out
+}
+
+// topTitles — заголовки с округлённым временем от 1 секунды, не больше MaxTitles, по убыванию времени.
+func topTitles(m map[string]time.Duration) []TitleTime {
+	var out []TitleTime
+	for title, d := range m {
+		if sec := int(d.Round(time.Second) / time.Second); sec > 0 {
+			out = append(out, TitleTime{Title: title, Seconds: sec})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Seconds != out[j].Seconds {
+			return out[i].Seconds > out[j].Seconds
+		}
+		return out[i].Title < out[j].Title
+	})
+	if len(out) > MaxTitles {
+		out = out[:MaxTitles]
+	}
 	return out
 }
 
