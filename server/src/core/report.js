@@ -155,11 +155,6 @@ export function reportText(r) {
       lines.push(`• ${a.product} — ${formatMinutes(a.minutes)}${limit}`);
     }
   }
-  if (r.browsing?.searches.length) {
-    lines.push('', 'Искали в интернете:');
-    for (const s of r.browsing.searches.slice(0, 15)) lines.push(`• ${s.first} «${s.query}» (${s.engine})`);
-    if (r.browsing.searches.length > 15) lines.push(`… и ещё ${r.browsing.searches.length - 15}`);
-  }
   if (r.new_apps.length) {
     lines.push('', `Новые программы: ${r.new_apps.map((a) => `${a.product} (впервые в ${a.first_seen})`).join(', ')}`);
   }
