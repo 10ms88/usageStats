@@ -9,11 +9,15 @@
 //   BACKUP_BUCKET          бакет Object Storage для ночных резервных копий (вызов по таймеру)
 //                          и сборок агента (agent/usagestats-<версия>.exe)
 //   AGENT_VERSION, AGENT_SHA256, AGENT_SIZE  последняя сборка агента для автообновления
+//   MAX_BOT_TOKEN, MAX_CHAT_ID  бот и чат MAX для ежедневного отчёта (необязательно)
 
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CredentialsProvider } from '@ydbjs/auth';
 import { createApp } from '../core/app.js';
+import { DEFAULT_TZ } from '../core/api.js';
+import { maxSender } from '../core/max.js';
+import { sendDailyReport, REPORT_PAYLOAD } from '../core/daily.js';
 import { createYdbStore } from '../store/ydb.js';
 import { exportBackup, backupCounts } from '../core/backup.js';
 import { toUtc } from '../core/time.js';
@@ -70,7 +74,9 @@ function getApp() {
     // YDB_ANONYMOUS_CREDENTIALS=1 — только для локальной проверки бандла с локальной YDB
     const credentialsProvider = process.env.YDB_ANONYMOUS_CREDENTIALS === '1' ? undefined : tokens;
     const store = await createYdbStore({ connectionString: process.env.YDB_CONNECTION_STRING, credentialsProvider });
-    return { store, app: createApp({ store, config: process.env, publicDir: join(here, 'public'), agentFile: readAgentChunk }) };
+    const sendToMax = maxSender(process.env, join(here, 'certs'));
+    const app = createApp({ store, config: process.env, publicDir: join(here, 'public'), agentFile: readAgentChunk, sendToMax });
+    return { store, app, sendToMax };
   })().catch((e) => {
     appPromise = null; // не кэшируем неудачную инициализацию
     throw e;
@@ -161,13 +167,23 @@ async function runNightly() {
   } catch (e) {
     console.error('очистка старых снимков: ошибка', e);
   }
-  // сюда позже добавится отправка вечернего отчёта ботом MAX
   return { statusCode: 200, body: key };
+}
+
+/** Таймер отчёта: отправка в чат MAX. Ошибка → платформа повторит вызов. */
+async function runDailyReport() {
+  const { store, sendToMax } = await getApp();
+  if (!sendToMax) throw new Error('Не заданы MAX_BOT_TOKEN и MAX_CHAT_ID');
+  const sent = await sendDailyReport(store, sendToMax, Date.now(), process.env.REPORT_TZ || DEFAULT_TZ);
+  console.log(sent ? 'отчёт отправлен в MAX' : 'компьютеров нет, отчёт не отправлен');
+  return { statusCode: 200, body: sent ? 'sent' : 'empty' };
 }
 
 export async function handler(event, context) {
   tokens.update(context?.token);
-  if (isTimerEvent(event)) return runNightly();
+  if (isTimerEvent(event)) {
+    return event.messages.some((m) => m?.details?.payload === REPORT_PAYLOAD) ? runDailyReport() : runNightly();
+  }
   try {
     const { app } = await getApp();
     return await fromResponse(await app(toRequest(event)));

@@ -1,9 +1,9 @@
 // Сборка Cloud Function: node scripts/build-yandex.mjs
-// Результат: dist/function/index.js (CommonJS, все зависимости внутри) + dist/function/public/
+// Результат: dist/function/index.js (CommonJS, все зависимости внутри) + dist/function/public/ + certs/ (сертификат для MAX, если есть)
 // Обработчик функции: index.handler, рантайм nodejs22. Скрипт взят из проекта costs.
 
 import { build } from 'esbuild';
-import { cpSync, rmSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, rmSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
@@ -28,6 +28,7 @@ await build({
 });
 
 cpSync(join(root, 'public'), join(out, 'public'), { recursive: true });
+if (existsSync(join(root, 'certs'))) cpSync(join(root, 'certs'), join(out, 'certs'), { recursive: true });
 // Локально корневой package.json объявляет "type": "module"; этот файл (вне архива функции)
 // говорит Node, что бандл в dist/ — CommonJS. В облаке архив содержит только dist/function/.
 writeFileSync(join(root, 'dist', 'package.json'), '{ "type": "commonjs" }\n');

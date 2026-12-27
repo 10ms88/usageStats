@@ -3,9 +3,9 @@ import { createApi } from '../src/core/api.js';
 
 export const config = { PARENT_PASSWORD: 'parent-pass-1', SESSION_SECRET: 'test-secret-0123456789', REPORT_TZ: 'Europe/Moscow' };
 
-export function setup({ extraConfig = {}, agentFile } = {}) {
+export function setup({ extraConfig = {}, agentFile, sendToMax } = {}) {
   const store = createMemoryStore();
-  const api = createApi({ store, config: { ...config, ...extraConfig }, agentFile });
+  const api = createApi({ store, config: { ...config, ...extraConfig }, agentFile, sendToMax });
   let cookie = '';
   const call = async (method, path, body, headers = {}) => {
     const res = await api(

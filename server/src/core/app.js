@@ -56,8 +56,8 @@ function serveStatic(files, request) {
 }
 
 /** Возвращает обработчик (Request) => Promise<Response>. */
-export function createApp({ store, config, publicDir, agentFile }) {
-  const api = createApi({ store, config, agentFile });
+export function createApp({ store, config, publicDir, agentFile, sendToMax }) {
+  const api = createApi({ store, config, agentFile, sendToMax });
   const files = loadStatic(publicDir);
   return async (request) => {
     const { pathname } = new URL(request.url);

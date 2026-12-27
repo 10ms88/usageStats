@@ -10,6 +10,7 @@
     "test": "node --test test/*.test.mjs",
     "build:yandex": "node scripts/build-yandex.mjs",
     "deploy:yandex": "node scripts/deploy-yandex.mjs",
+    "max:chat": "node scripts/max-chat.mjs",
     "restore": "node scripts/restore-backup.mjs"
   },
   "devDependencies": {

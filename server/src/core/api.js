@@ -111,7 +111,7 @@ function match(pattern, path) {
   return params;
 }
 
-async function handleApi(request, { store, config, limits, agentFile }) {
+async function handleApi(request, { store, config, limits, agentFile, sendToMax }) {
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/+$/, '');
   const method = request.method;
@@ -161,7 +161,8 @@ async function handleApi(request, { store, config, limits, agentFile }) {
   }
   if (path === '/api/logout' && method === 'POST') return json({ ok: true }, 200, { 'Set-Cookie': clearSessionCookie() });
   if (path === '/api/me' && method === 'GET') {
-    return json({ authenticated: await isParent(request, config), tz, today: localDay(now, tz), categories: CATEGORIES });
+    const authenticated = await isParent(request, config);
+    return json({ authenticated, tz, today: localDay(now, tz), categories: CATEGORIES, max: authenticated && !!sendToMax });
   }
 
   if (!(await isParent(request, config))) throw new HttpError(401, 'Войдите по паролю');
@@ -200,6 +201,20 @@ async function handleApi(request, { store, config, limits, agentFile }) {
     const [report, alerts] = await Promise.all([buildReport(store, d, day, tz), store.listAlerts(d.id, day)]);
     alerts.sort((a, b) => a.created_at.localeCompare(b.created_at));
     return json({ ...report, alerts });
+  }
+  if ((p = match('/api/devices/:id/report/send', path)) && method === 'POST') {
+    const d = await getDeviceOr404(store, p.id);
+    if (!sendToMax) throw new HttpError(400, 'Бот MAX не настроен');
+    const { day } = await readBody(request);
+    if (!isDay(day)) throw new HttpError(400, 'День в формате ГГГГ-ММ-ДД');
+    const { text: message } = await buildReport(store, d, day, tz);
+    try {
+      await sendToMax(message);
+    } catch (e) {
+      console.error('отправка в MAX: ошибка', e);
+      throw new HttpError(502, e.message);
+    }
+    return json({ ok: true });
   }
   if ((p = match('/api/devices/:id/stats', path)) && method === 'GET') {
     const d = await getDeviceOr404(store, p.id);
@@ -269,11 +284,14 @@ async function handleApi(request, { store, config, limits, agentFile }) {
   throw new HttpError(404, 'Не найдено');
 }
 
-/** agentFile(key, offset, length) — кусок сборки агента из хранилища файлов (для автообновления). */
-export function createApi({ store, config, limits = createLimits(), agentFile }) {
+/**
+ * agentFile(key, offset, length) — кусок сборки агента из хранилища файлов (для автообновления).
+ * sendToMax(text) — отправка в чат MAX; нет, если бот не настроен.
+ */
+export function createApi({ store, config, limits = createLimits(), agentFile, sendToMax }) {
   return async (request) => {
     try {
-      return await handleApi(request, { store, config, limits, agentFile });
+      return await handleApi(request, { store, config, limits, agentFile, sendToMax });
     } catch (err) {
       if (err instanceof HttpError) return json({ error: err.message }, err.status);
       console.error(err);
