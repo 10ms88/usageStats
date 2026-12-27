@@ -49,6 +49,28 @@ const BACKGROUND_PRODUCT = /\b(service|crash|assistant|subprocess|helper|updater
 
 const BY_EXE = new Map(Object.entries(KNOWN).flatMap(([cat, list]) => list.map((exe) => [exe, cat])));
 
+// Приложения айфона: «Быстрые команды» присылают название, под которым приложение подписано на экране.
+const KNOWN_PHONE = {
+  games: [
+    'roblox', 'minecraft', 'brawl stars', 'clash royale', 'clash of clans', 'standoff 2', 'pubg mobile', 'free fire', 'among us!', 'among us',
+    'genshin impact', 'geometry dash', 'subway surf', 'subway surfers', 'block blast!', 'toca world', 'fortnite', 'call of duty', 'steam',
+  ],
+  browsers: ['safari', 'chrome', 'google chrome', 'яндекс', 'яндекс браузер', 'yandex', 'google', 'firefox', 'opera', 'edge'],
+  messengers: [
+    'telegram', 'whatsapp', 'сообщения', 'messages', 'телефон', 'phone', 'facetime', 'max', 'viber', 'discord', 'vk', 'вконтакте',
+    'vk мессенджер', 'instagram', 'snapchat', 'zoom',
+  ],
+  video: [
+    'youtube', 'tiktok', 'rutube', 'vk видео', 'кинопоиск', 'twitch', 'музыка', 'music', 'яндекс музыка', 'youtube music', 'spotify',
+    'likee', 'tv', 'netflix', 'иви', 'okko', 'capcut',
+  ],
+  study: ['заметки', 'notes', 'калькулятор', 'calculator', 'duolingo', 'фоксфорд', 'учи.ру', 'мэш', 'дневник.ру', 'книги', 'books', 'photomath', 'сферум', 'chatgpt'],
+};
+const BY_PHONE_APP = new Map(Object.entries(KNOWN_PHONE).flatMap(([cat, list]) => list.map((name) => [name, cat])));
+
+/** Категория нового приложения айфона. «Быстрые команды» и «Настройки» не прячем: через них отключают учёт. */
+export const defaultPhoneCategory = (name) => BY_PHONE_APP.get(name.toLowerCase()) ?? 'other';
+
 /** Категория по умолчанию для новой программы. */
 export function defaultCategory(exe, path, product) {
   const known = BY_EXE.get(exe);

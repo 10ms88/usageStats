@@ -10,6 +10,8 @@ import { toUtc, fromUtc, localDay, localHHMM } from './time.js';
 
 /** Сколько можно молчать без тревоги: два интервала агента и запас. */
 export const SILENCE_MS = 15 * 60000;
+/** Айфон молчит ночью и в школе, поэтому тревога только после суток без событий. */
+export const PHONE_SILENCE_MS = 24 * 3600000;
 export const BYE_REASONS = ['shutdown', 'sleep', 'stop', 'uninstall', 'update'];
 /** Причины прощания, о которых родителю нужно знать сразу. */
 const BYE_ALERTS = {
@@ -72,12 +74,17 @@ export async function recordGoodbye(store, device, reason, now, tz) {
  * Состояние компьютера для страницы родителя:
  *   online — на связи; off — выключен; sleep — спит; updating — обновляется;
  *   stopped — службу остановили; removed — программу удалили; silent — молчит без объяснений.
+ *   Айфон: online — события приходят, quiet — давно не было событий, но это нормально, phone_silent — молчит больше суток.
  * alarm — стоит обратить внимание.
  */
 export function deviceStatus(device, now) {
   if (!device.last_seen_at) return { state: 'new', alarm: false };
   const lastMs = fromUtc(device.last_seen_at);
   if (now - lastMs < SILENCE_MS) return { state: 'online', alarm: false };
+  if (device.kind === 'phone') {
+    const silent = now - lastMs >= PHONE_SILENCE_MS;
+    return { state: silent ? 'phone_silent' : 'quiet', since: device.last_seen_at, alarm: silent };
+  }
   const h = readHealth(device);
   const since = device.last_snapshot_at ?? device.last_seen_at;
   const byeMs = h.bye_at ? fromUtc(h.bye_at) : null;

@@ -28,6 +28,7 @@ button:disabled { opacity: .5; cursor: default; }
 .link-btn { border: 0; background: none; color: var(--accent); padding: 4px; }
 input, select { border: 1px solid var(--line); background: var(--bg); border-radius: 8px; padding: 7px 10px; }
 label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+.form-grid input, .form-grid select { width: 100%; min-width: 0; }
 .form-grid { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); align-items: end; }
 .chips { display: flex; gap: 6px; flex-wrap: wrap; }
 .chip { border-radius: 999px; padding: 5px 12px; }
@@ -60,6 +61,7 @@ code.cmd { display: block; padding: 10px; border-radius: 8px; background: var(--
 .bar-name { min-width: 0; }
 details summary { cursor: pointer; }
 
+.steps { margin: 6px 0 14px; padding-left: 22px; display: grid; gap: 4px; }
 .danger-text { color: var(--danger); }
 
 /* ---------- дашборд ---------- */
