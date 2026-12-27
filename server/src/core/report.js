@@ -21,10 +21,10 @@ function outsideWindow(day, rule, tz, bounds) {
   return a < b ? [[start, a], [b, end]] : [[b, a]];
 }
 
-export function ruleTarget(rule, appsById) {
+export function ruleTarget(rule, appsById, device) {
   if (rule.app_id) return appName(appsById.get(rule.app_id), rule.app_id);
   if (rule.category) return CATEGORIES[rule.category] || rule.category;
-  return 'Компьютер';
+  return device?.kind === 'phone' ? 'Айфон' : 'Компьютер';
 }
 
 /**
@@ -77,7 +77,7 @@ export function computeReport({ device, day, tz, sessions, apps, rules, snapshot
     }
     return {
       rule_id: rule.id,
-      target: ruleTarget(rule, appsById),
+      target: ruleTarget(rule, appsById, device),
       used_minutes: Math.round(used),
       limit_minutes: rule.limit_minutes,
       allowed_from: rule.allowed_from,
@@ -133,7 +133,7 @@ export function computeReport({ device, day, tz, sessions, apps, rules, snapshot
 
   const activeTotal = hasActivity ? Math.round(visibleIds.reduce((sum, id) => sum + (activeByApp.get(id) ?? 0), 0)) : null;
   const report = {
-    device: { id: device.id, name: device.name }, day, online, has_activity: hasActivity, active_minutes: activeTotal,
+    device: { id: device.id, name: device.name, kind: device.kind ?? 'computer' }, day, online, has_activity: hasActivity, active_minutes: activeTotal,
     apps: appRows, categories, new_apps: newApps, rules: ruleStatus,
     browsing: browsingReport(pageTimes, (id) => appName(appsById.get(id), id), (utc) => localHHMM(fromUtc(utc), tz)),
   };
@@ -144,19 +144,22 @@ export function computeReport({ device, day, tz, sessions, apps, rules, snapshot
 /** Текст отчёта (для страницы и для бота MAX). */
 export function reportText(r) {
   const lines = [`${r.device.name}, ${formatDay(r.day)}`];
-  lines.push(r.online ? `Включён: ${r.online.from}–${r.online.to} (${formatMinutes(r.online.minutes)})` : 'Компьютер не включался');
-  if (r.has_activity) lines.push(`Активно за компьютером: ${formatMinutes(r.active_minutes)}`);
+  const phone = r.device.kind === 'phone';
+  if (phone) {
+    lines.push(r.has_activity ? `Время в приложениях: примерно ${formatMinutes(r.active_minutes)}` : 'Данных с айфона не было. Если им пользовались, проверьте автоматизации в «Быстрых командах»');
+  } else lines.push(r.online ? `Включён: ${r.online.from}–${r.online.to} (${formatMinutes(r.online.minutes)})` : 'Компьютер не включался');
+  if (!phone && r.has_activity) lines.push(`Активно за компьютером: ${formatMinutes(r.active_minutes)}`);
   // с данными об активном окне — только программы, которыми пользовались
   const top = r.has_activity ? r.apps.filter((a) => a.minutes >= 1) : r.apps;
   if (top.length) {
-    lines.push('', 'Топ программ:');
+    lines.push('', phone ? 'Топ приложений:' : 'Топ программ:');
     for (const a of top.slice(0, 7)) {
       const limit = a.limit_minutes != null ? ` (лимит ${formatMinutes(a.limit_minutes)}${a.over ? ', превышен' : ''})` : '';
       lines.push(`• ${a.product} — ${formatMinutes(a.minutes)}${limit}`);
     }
   }
   if (r.new_apps.length) {
-    lines.push('', `Новые программы: ${r.new_apps.map((a) => `${a.product} (впервые в ${a.first_seen})`).join(', ')}`);
+    lines.push('', `${phone ? 'Новые приложения' : 'Новые программы'}: ${r.new_apps.map((a) => `${a.product} (впервые в ${a.first_seen})`).join(', ')}`);
   }
   const broken = r.rules.filter((s) => (s.over && !r.apps.some((a) => a.over && a.product === s.target)) || s.outside_minutes > 0);
   if (broken.length) {

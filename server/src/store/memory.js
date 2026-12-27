@@ -4,7 +4,7 @@
 //
 //   device:      { id, name, token_hash, created_at, last_seen_at, last_snapshot_at, last_seq, agent_version,
 //                  active_app, active_title, activity_at }  — active_* — окно на переднем плане в последнем снимке
-//                — компьютер ребёнка (id — UUID; token_hash — SHA-256 токена агента)
+//                — компьютер ребёнка (id — UUID; token_hash — SHA-256 токена агента) или айфон (kind: 'phone')
 //   pair_code:   { code_hash, name, created_at, expires_at }  — одноразовый код подключения агента
 //   snapshot:    { device_id, seq, collected_at, received_at, payload }  — сырой снимок (payload — JSON-строка)
 //   app:         { id, product, category, path, first_seen_at }  — справочник программ (id — имя exe в нижнем регистре)
@@ -13,6 +13,7 @@
 //   rule:        { id, device_id, app_id, category, limit_minutes, allowed_from, allowed_to, created_at }
 //                — лимит в минутах за день и/или разрешённое время «ЧЧ:ММ»; без app_id и category — на весь компьютер
 //   alert:       { device_id, rule_id, day, kind, created_at, message }  — тревога (kind: limit | time), одна в день
+//   phone_event: { device_id, id, event, app_id }  — событие «Быстрых команд» айфона (event: open | close; id — время в мкс)
 //   page_time:   { device_id, day, app_id, title, seconds, first_at, last_at }  — активное время вкладки браузера
 //                за местный день (title — заголовок без хвоста браузера)
 
@@ -25,6 +26,8 @@ export function createMemoryStore() {
   const rules = new Map();
   const alerts = new Map(); // `${device_id}|${rule_id}|${day}|${kind}`
   const pageTimes = new Map(); // `${device_id}|${day}|${app_id}|${title}`
+
+  const phoneEvents = new Map(); // `${device_id}|${id}`
 
   const copy = (x) => (x ? { ...x } : null);
   const all = (map, filter = () => true) => [...map.values()].filter(filter).map(copy);
@@ -52,6 +55,7 @@ export function createMemoryStore() {
       for (const [k, s] of snapshots) if (s.device_id === id) snapshots.delete(k);
       for (const [k, r] of rules) if (r.device_id === id) rules.delete(k);
       for (const [k, a] of alerts) if (a.device_id === id) alerts.delete(k);
+      for (const [k, e] of phoneEvents) if (e.device_id === id) phoneEvents.delete(k);
       for (const [k, p] of pageTimes) if (p.device_id === id) pageTimes.delete(k);
     },
 
@@ -118,6 +122,18 @@ export function createMemoryStore() {
       let n = 0;
       for (const [k, p] of pageTimes) if (p.day < day) pageTimes.delete(k), n++;
       return n;
+    },
+
+    // --- события айфонов ---
+    async insertPhoneEvent(e) {
+      phoneEvents.set(`${e.device_id}|${e.id}`, { ...e });
+    },
+    /** Последние limit событий устройства, новые первыми. */
+    async listPhoneEvents(deviceId, limit) {
+      return all(phoneEvents, (e) => e.device_id === deviceId).sort((a, b) => b.id - a.id).slice(0, limit);
+    },
+    async deletePhoneEventsBefore(id) {
+      for (const [k, e] of phoneEvents) if (e.id < id) phoneEvents.delete(k);
     },
 
     // --- правила ---
