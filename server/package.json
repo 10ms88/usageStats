@@ -10,7 +10,8 @@
     "test": "node --test test/*.test.mjs",
     "build:yandex": "node scripts/build-yandex.mjs",
     "deploy:yandex": "node scripts/deploy-yandex.mjs",
-    "restore": "node scripts/restore-backup.mjs"
+    "restore": "node scripts/restore-backup.mjs",
+    "max:chats": "node scripts/max-chats.mjs"
   },
   "devDependencies": {
     "esbuild": "^0.28.2"

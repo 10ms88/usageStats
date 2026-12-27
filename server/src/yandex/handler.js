@@ -9,6 +9,7 @@
 //   BACKUP_BUCKET          бакет Object Storage для ночных резервных копий (вызов по таймеру)
 //                          и сборок агента (agent/usagestats-<версия>.exe)
 //   AGENT_VERSION, AGENT_SHA256, AGENT_SIZE  последняя сборка агента для автообновления
+//   MAX_BOT_TOKEN, MAX_CHAT_ID (или MAX_USER_ID)  бот MAX для вечернего отчёта (таймер с payload «evening»)
 
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,7 +17,9 @@ import { CredentialsProvider } from '@ydbjs/auth';
 import { createApp } from '../core/app.js';
 import { createYdbStore } from '../store/ydb.js';
 import { exportBackup, backupCounts } from '../core/backup.js';
-import { toUtc } from '../core/time.js';
+import { toUtc, localDay } from '../core/time.js';
+import { sendMax, eveningText, maxTarget } from '../core/max.js';
+import { DEFAULT_TZ } from '../core/api.js';
 import { CLIENT_IP_HEADER } from '../core/ratelimit.js';
 
 // В CJS-сборке есть __dirname; в ESM (тесты) — import.meta.url.
@@ -130,8 +133,11 @@ export async function fromResponse(response) {
   };
 }
 
-const isTimerEvent = (event) =>
-  Array.isArray(event?.messages) && event.messages.some((m) => /TimerMessage/.test(m?.event_metadata?.event_type || ''));
+const timerMessages = (event) =>
+  Array.isArray(event?.messages) ? event.messages.filter((m) => /TimerMessage/.test(m?.event_metadata?.event_type || '')) : [];
+const isTimerEvent = (event) => timerMessages(event).length > 0;
+/** Таймер вечернего отчёта отличается от ночного полем payload. */
+export const isEveningTimer = (event) => timerMessages(event).some((m) => m?.details?.payload === 'evening');
 
 /** Ночная резервная копия: все таблицы → backups/ГГГГ-ММ-ДД.json в Object Storage. */
 async function runBackup(store) {
@@ -161,12 +167,25 @@ async function runNightly() {
   } catch (e) {
     console.error('очистка старых снимков: ошибка', e);
   }
-  // сюда позже добавится отправка вечернего отчёта ботом MAX
   return { statusCode: 200, body: key };
 }
 
+/** Вечерний таймер: отчёт за сегодня по всем компьютерам в чат MAX. */
+async function runEvening() {
+  if (!maxTarget(process.env)) {
+    console.log('бот MAX не настроен, вечерний отчёт не отправлен');
+    return { statusCode: 200, body: 'max not configured' };
+  }
+  const { store } = await getApp();
+  const tz = process.env.REPORT_TZ || DEFAULT_TZ;
+  const day = localDay(Date.now(), tz);
+  const n = await sendMax(process.env, await eveningText(store, day, tz)); // ошибка → платформа повторит вызов
+  console.log(`вечерний отчёт за ${day} отправлен в MAX: сообщений ${n}`);
+  return { statusCode: 200, body: day };
+}
 export async function handler(event, context) {
   tokens.update(context?.token);
+  if (isEveningTimer(event)) return runEvening();
   if (isTimerEvent(event)) return runNightly();
   try {
     const { app } = await getApp();

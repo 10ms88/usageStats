@@ -229,7 +229,15 @@ async function reportView() {
     : null;
 
   const copyBtn = h('button', { onclick: async () => { await navigator.clipboard.writeText(r.text); copyBtn.textContent = 'Скопировано'; } }, 'Копировать');
-  const text = h('div.card', h('div.row.spread', h('h2', 'Текст отчёта'), copyBtn), h('pre.report', r.text));
+  const maxBtn = state.me?.max
+    ? h('button', { onclick: async () => {
+        maxBtn.disabled = true;
+        maxBtn.textContent = 'Отправляю…';
+        try { await api('POST', `/api/devices/${state.deviceId}/report/send`, { day: r.day }); maxBtn.textContent = 'Отправлено в MAX'; }
+        catch (e) { maxBtn.textContent = 'Отправить в MAX'; maxBtn.disabled = false; alert(e.message); }
+      } }, 'Отправить в MAX')
+    : null;
+  const text = h('div.card', h('div.row.spread', h('h2', 'Текст отчёта'), h('div.row', maxBtn, copyBtn)), h('pre.report', r.text));
 
   show(deviceChips(reportView), header, alerts, apps, web, cats, rules, newApps, text);
 }

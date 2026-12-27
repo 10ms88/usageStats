@@ -3,6 +3,9 @@
 //   PARENT_PASSWORD=...  пароль родителя для веб-страницы
 //   SESSION_SECRET=...   не короче 16 символов
 //   REPORT_TZ=...        необязательно, по умолчанию Europe/Moscow
+//   MAX_BOT_TOKEN=...    необязательно: бот MAX для вечернего отчёта
+//   MAX_CHAT_ID=...      id чата для отчёта (узнать: npm run max:chats), или MAX_USER_ID=...
+//   MAX_REPORT_TIME=...  время вечернего отчёта, по умолчанию 21:00 (по REPORT_TZ)
 // Скрипт идемпотентный: создаёт недостающие ресурсы и обновляет существующие.
 //   1. сервисный аккаунт parents-control-sa (ydb.editor, functions.functionInvoker, storage.uploader)
 //   2. serverless YDB parents-control + схема таблиц
@@ -10,6 +13,7 @@
 //      (если есть Go, агент собирается заново и кладётся туда для автообновления)
 //   4. Cloud Function usage-stats (новая версия кода)
 //   5. таймер parents-control-nightly: копия данных и очистка старых снимков каждую ночь
+//   5а. таймер parents-control-evening: отчёт за день в чат MAX (если задан MAX_BOT_TOKEN)
 //   6. API Gateway parents-control (/ и /{proxy+} → функция)
 //   Функция ограничена 2 экземплярами и 10 одновременными запросами на зону (потолок расходов при наплыве).
 
@@ -48,6 +52,26 @@ try {
   new Intl.DateTimeFormat('ru', { timeZone: reportTz });
 } catch {
   throw new Error(`REPORT_TZ: неизвестный часовой пояс ${reportTz}`);
+}
+
+// ---------- бот MAX ----------
+const maxEnv = {};
+let eveningCron = null;
+if (secrets.MAX_BOT_TOKEN) {
+  if (/[,"'\s]/.test(secrets.MAX_BOT_TOKEN)) throw new Error('MAX_BOT_TOKEN: не используйте запятые, кавычки и пробелы');
+  const id = (k) => secrets[k] && (/^-?\d{1,19}$/.test(secrets[k]) ? secrets[k] : (() => { throw new Error(`${k}: нужен числовой id`); })());
+  const chat = id('MAX_CHAT_ID');
+  const user = id('MAX_USER_ID');
+  if (!chat && !user) throw new Error('Задан MAX_BOT_TOKEN, но нет MAX_CHAT_ID (или MAX_USER_ID). Узнать id: npm run max:chats');
+  Object.assign(maxEnv, { MAX_BOT_TOKEN: secrets.MAX_BOT_TOKEN }, chat ? { MAX_CHAT_ID: chat } : { MAX_USER_ID: user });
+  const m = (secrets.MAX_REPORT_TIME || '21:00').match(/^([01]\d|2[0-3]):([0-5]\d)$/);
+  if (!m) throw new Error('MAX_REPORT_TIME в формате ЧЧ:ММ');
+  // таймер работает по UTC: переводим местное время по текущему сдвигу пояса
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: reportTz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+    .formatToParts(new Date('2026-01-15T12:00:00Z')).map((p) => [p.type, Number(p.value)]));
+  const offset = parts.hour * 60 + parts.minute - 12 * 60;
+  const utc = (((Number(m[1]) * 60 + Number(m[2]) - offset) % 1440) + 1440) % 1440;
+  eveningCron = `${utc % 60} ${Math.floor(utc / 60)} ? * * *`;
 }
 
 // ---------- каталог ----------
@@ -159,6 +183,7 @@ const env = {
   REPORT_TZ: reportTz,
   BACKUP_BUCKET: backupBucket,
   ...agentEnv,
+  ...maxEnv,
 };
 const version = yc([
   'serverless', 'function', 'version', 'create',
@@ -207,6 +232,34 @@ else {
     '--retry-interval', '60s',
   ]);
   console.log('создан');
+}
+
+// ---------- вечерний отчёт в MAX ----------
+const EVENING = `${NAME}-evening`;
+const evening = ycFind(['serverless', 'trigger', 'get', '--name', EVENING]);
+if (eveningCron) {
+  step(`Таймер ${EVENING}: отчёт в MAX в ${secrets.MAX_REPORT_TIME || '21:00'} (${reportTz})`);
+  const t = evening?.rule?.timer;
+  const tFn = t?.invoke_function_with_retry?.function_id ?? t?.invoke_function?.function_id;
+  if (evening && tFn === fn.id && t?.cron_expression === eveningCron && t?.payload === 'evening') console.log('уже есть');
+  else {
+    if (evening) yc(['serverless', 'trigger', 'delete', '--name', EVENING]);
+    yc([
+      'serverless', 'trigger', 'create', 'timer',
+      '--name', EVENING,
+      '--cron-expression', eveningCron,
+      '--payload', 'evening',
+      '--invoke-function-id', fn.id,
+      '--invoke-function-service-account-id', sa.id,
+      '--retry-attempts', '2',
+      '--retry-interval', '60s',
+    ]);
+    console.log(evening ? 'пересоздан' : 'создан', `(cron UTC: ${eveningCron})`);
+  }
+} else if (evening) {
+  step(`Таймер ${EVENING}`);
+  yc(['serverless', 'trigger', 'delete', '--name', EVENING]);
+  console.log('удалён: в .env.production нет MAX_BOT_TOKEN');
 }
 
 // ---------- API Gateway ----------

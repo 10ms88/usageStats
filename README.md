@@ -12,8 +12,19 @@ server/   Node.js 22: Yandex Cloud Functions + API Gateway + serverless YDB, с�
 docs/     протокол агент → сервер
 ```
 
-Бот MAX пока не подключён: отчёт и тревоги видны на веб-странице, текст отчёта уже готов для отправки ботом
-(`server/src/core/report.js`, функция `reportText`).
+Отчёт можно отправлять в чат MAX: кнопкой «Отправить в MAX» на странице отчёта и автоматически каждый вечер
+(по умолчанию в 21:00) — отчёт за день по всем компьютерам. Тревоги пока видны только на веб-странице.
+
+### Бот MAX
+
+1. Создайте бота на business.max.ru (Чат-боты), скопируйте токен (⋮ → Настройки).
+2. Впишите в `server/.env.production`: `MAX_BOT_TOKEN=<токен>`.
+3. Напишите боту любое сообщение (или добавьте бота в групповой чат и напишите там), затем `cd server` и
+   `npm run max:chats` — скрипт покажет id чатов. Нужный впишите как `MAX_CHAT_ID=<id>`.
+4. `npm run max:chats -- --test` отправит пробное сообщение. Время вечернего отчёта меняется
+   `MAX_REPORT_TIME=21:00` (по `REPORT_TZ`).
+5. `npm run deploy:yandex` — функция получит настройки, появится таймер `parents-control-evening`.
+   Без `MAX_BOT_TOKEN` таймер удаляется, кнопка на странице не показывается.
 
 ## Сервер
 
@@ -46,7 +57,7 @@ npm start                # http://localhost:8788, пароль из .env.local (
 
 ### Деплой в Yandex Cloud
 
-Нужен `yc` CLI (`yc init`) и файл `server/.env.production` (`PARENT_PASSWORD`, `SESSION_SECRET`, необязательно `REPORT_TZ`).
+Нужен `yc` CLI (`yc init`) и файл `server/.env.production` (`PARENT_PASSWORD`, `SESSION_SECRET`, необязательно `REPORT_TZ` и настройки бота MAX).
 
 ```
 cd server
@@ -107,5 +118,5 @@ go test ./...
 
 ## Что дальше
 
-- Бот MAX: вечерний отчёт и тревоги (`report.js` уже готовит текст).
+- Бот MAX: тревоги в момент нарушения (вечерний отчёт уже отправляется).
 - Установщик MSI (WiX) вместо команды `install`.

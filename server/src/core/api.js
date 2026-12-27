@@ -14,6 +14,7 @@ import { toUtc, fromUtc, localDay, dayBounds, isDay, isHHMM } from './time.js';
 import { RateLimiter, clientIp } from './ratelimit.js';
 import { deviceStatus, recordGoodbye } from './health.js';
 import { agentRelease, updateFor, CHUNK } from './update.js';
+import { maxTarget, sendMax as defaultSendMax } from './max.js';
 
 export const DEFAULT_TZ = 'Europe/Moscow';
 export const newId = () => Date.now() * 1000 + Math.floor(Math.random() * 1000);
@@ -111,7 +112,7 @@ function match(pattern, path) {
   return params;
 }
 
-async function handleApi(request, { store, config, limits, agentFile }) {
+async function handleApi(request, { store, config, limits, agentFile, sendMax }) {
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/+$/, '');
   const method = request.method;
@@ -161,7 +162,7 @@ async function handleApi(request, { store, config, limits, agentFile }) {
   }
   if (path === '/api/logout' && method === 'POST') return json({ ok: true }, 200, { 'Set-Cookie': clearSessionCookie() });
   if (path === '/api/me' && method === 'GET') {
-    return json({ authenticated: await isParent(request, config), tz, today: localDay(now, tz), categories: CATEGORIES });
+    return json({ authenticated: await isParent(request, config), tz, today: localDay(now, tz), categories: CATEGORIES, max: !!maxTarget(config) });
   }
 
   if (!(await isParent(request, config))) throw new HttpError(401, 'Войдите по паролю');
@@ -200,6 +201,18 @@ async function handleApi(request, { store, config, limits, agentFile }) {
     const [report, alerts] = await Promise.all([buildReport(store, d, day, tz), store.listAlerts(d.id, day)]);
     alerts.sort((a, b) => a.created_at.localeCompare(b.created_at));
     return json({ ...report, alerts });
+  }
+  if ((p = match('/api/devices/:id/report/send', path)) && method === 'POST') {
+    const d = await getDeviceOr404(store, p.id);
+    if (!maxTarget(config)) throw new HttpError(400, 'Бот MAX не настроен');
+    const day = (await readBody(request)).day || localDay(now, tz);
+    if (!isDay(day)) throw new HttpError(400, 'День в формате ГГГГ-ММ-ДД');
+    const report = await buildReport(store, d, day, tz);
+    try {
+      return json({ ok: true, messages: await sendMax(config, report.text) });
+    } catch (e) {
+      throw new HttpError(502, e.message);
+    }
   }
   if ((p = match('/api/devices/:id/stats', path)) && method === 'GET') {
     const d = await getDeviceOr404(store, p.id);
@@ -270,10 +283,10 @@ async function handleApi(request, { store, config, limits, agentFile }) {
 }
 
 /** agentFile(key, offset, length) — кусок сборки агента из хранилища файлов (для автообновления). */
-export function createApi({ store, config, limits = createLimits(), agentFile }) {
+export function createApi({ store, config, limits = createLimits(), agentFile, sendMax = defaultSendMax }) {
   return async (request) => {
     try {
-      return await handleApi(request, { store, config, limits, agentFile });
+      return await handleApi(request, { store, config, limits, agentFile, sendMax });
     } catch (err) {
       if (err instanceof HttpError) return json({ error: err.message }, err.status);
       console.error(err);
