@@ -54,7 +54,8 @@ test('время по вкладкам браузера и запросы поп
     ['кейкапы', 'Яндекс', 150, '19:05', 'Yandex with voice assistant Alice'],
   ]);
   assert.deepEqual(rep.browsing.pages.map((p) => [p.title, p.seconds, p.minutes]), [['Кейкапы купить на OZON', 320, 5]]);
-  assert.match(rep.text, /Искали в интернете:\n• 19:05 «кейкапы» \(Яндекс\)/);
+  // в тексте отчёта поиска нет, только на странице
+  assert.doesNotMatch(rep.text, /Искали|кейкапы/);
   // блокнот — не браузер
   assert.ok(!rep.browsing.pages.some((p) => p.title.includes('Блокнот')));
 
