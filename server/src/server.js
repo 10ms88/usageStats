@@ -3,7 +3,8 @@
 // иначе — в памяти (данные пропадают при перезапуске).
 //
 // Пароль и секрет берутся из переменных окружения или файла .env.local:
-//   PARENT_PASSWORD, SESSION_SECRET, REPORT_TZ, PORT (по умолчанию 8788)
+//   PARENT_PASSWORD, SESSION_SECRET, REPORT_TZ, PORT (по умолчанию 8788),
+//   MAX_BOT_TOKEN и MAX_CHAT_ID — для кнопки «Отправить в MAX»
 
 import { createServer } from 'node:http';
 import { existsSync, readFileSync } from 'node:fs';
@@ -11,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
 import { createApp } from './core/app.js';
+import { maxSender } from './core/max.js';
 import { createMemoryStore } from './store/memory.js';
 import { CLIENT_IP_HEADER } from './core/ratelimit.js';
 
@@ -39,7 +41,7 @@ if (process.env.YDB_CONNECTION_STRING) {
 const agentFile = process.env.AGENT_FILE
   ? async (key, offset, length) => readFileSync(process.env.AGENT_FILE).subarray(offset, offset + length)
   : undefined;
-const app = createApp({ store, config: process.env, publicDir: join(root, 'public'), agentFile });
+const app = createApp({ store, config: process.env, publicDir: join(root, 'public'), agentFile, sendToMax: maxSender(process.env, join(root, 'certs')) });
 const port = Number(process.env.PORT || 8788);
 
 createServer(async (req, res) => {

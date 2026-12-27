@@ -3,6 +3,8 @@
 //   PARENT_PASSWORD=...  пароль родителя для веб-страницы
 //   SESSION_SECRET=...   не короче 16 символов
 //   REPORT_TZ=...        необязательно, по умолчанию Europe/Moscow
+//   MAX_BOT_TOKEN=..., MAX_CHAT_ID=...  необязательно: бот и чат MAX для ежедневного отчёта
+//   MAX_REPORT_TIME=...  необязательно: время отчёта «ЧЧ:ММ» в REPORT_TZ, по умолчанию 22:00
 // Скрипт идемпотентный: создаёт недостающие ресурсы и обновляет существующие.
 //   1. сервисный аккаунт parents-control-sa (ydb.editor, functions.functionInvoker, storage.uploader)
 //   2. serverless YDB parents-control + схема таблиц
@@ -10,32 +12,25 @@
 //      (если есть Go, агент собирается заново и кладётся туда для автообновления)
 //   4. Cloud Function usage-stats (новая версия кода)
 //   5. таймер parents-control-nightly: копия данных и очистка старых снимков каждую ночь
+//      и таймер parents-control-report: отчёт в чат MAX (если бот настроен)
 //   6. API Gateway parents-control (/ и /{proxy+} → функция)
 //   Функция ограничена 2 экземплярами и 10 одновременными запросами на зону (потолок расходов при наплыве).
 
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import { dirname, join } from 'node:path';
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { agentKey } from '../src/core/update.js';
+import { loadCerts } from '../src/core/max.js';
+import { DEFAULT_REPORT_TIME, REPORT_PAYLOAD, reportCron } from '../src/core/daily.js';
+import { readProductionEnv, root } from './env.mjs';
 import { yc, ycFind, NAME, SA_NAME, FUNCTION_NAME, LEGACY_FUNCTION_NAME, connectCloudYdb } from './yc.mjs';
 
-const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const step = (s) => console.log(`\n▶ ${s}`);
 const SCALING = { instances: 2, requests: 10 };
 
 // ---------- секреты ----------
-const envFile = join(root, '.env.production');
-if (!existsSync(envFile)) {
-  console.error('Нет файла .env.production. Создайте его с PARENT_PASSWORD и SESSION_SECRET.');
-  process.exit(1);
-}
-const secrets = {};
-for (const line of readFileSync(envFile, 'utf8').split(/\r?\n/)) {
-  const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/);
-  if (m) secrets[m[1]] = m[2];
-}
+const secrets = readProductionEnv();
 for (const k of ['PARENT_PASSWORD', 'SESSION_SECRET']) {
   if (!secrets[k]) throw new Error(`В .env.production не задан ${k}`);
   // yc передаёт переменные списком key=value через запятую
@@ -48,6 +43,18 @@ try {
   new Intl.DateTimeFormat('ru', { timeZone: reportTz });
 } catch {
   throw new Error(`REPORT_TZ: неизвестный часовой пояс ${reportTz}`);
+}
+
+const maxEnv = {};
+let maxCron = null;
+if (!secrets.MAX_BOT_TOKEN !== !secrets.MAX_CHAT_ID) {
+  console.warn('⚠ Отчёт в MAX выключен: нужны и MAX_BOT_TOKEN, и MAX_CHAT_ID (узнать: npm run max:chat)');
+} else if (secrets.MAX_BOT_TOKEN) {
+  if (/[,"'\s]/.test(secrets.MAX_BOT_TOKEN)) throw new Error('MAX_BOT_TOKEN: не используйте запятые, кавычки и пробелы');
+  if (!/^-?\d+$/.test(secrets.MAX_CHAT_ID)) throw new Error('MAX_CHAT_ID — целое число (узнать: npm run max:chat)');
+  if (!loadCerts(join(root, 'certs')).length) throw new Error('Нет сертификата Минцифры в server/certs/: скачайте его на https://www.gosuslugi.ru/crt');
+  maxCron = reportCron(secrets.MAX_REPORT_TIME || DEFAULT_REPORT_TIME, reportTz);
+  Object.assign(maxEnv, { MAX_BOT_TOKEN: secrets.MAX_BOT_TOKEN, MAX_CHAT_ID: secrets.MAX_CHAT_ID });
 }
 
 // ---------- каталог ----------
@@ -159,6 +166,7 @@ const env = {
   REPORT_TZ: reportTz,
   BACKUP_BUCKET: backupBucket,
   ...agentEnv,
+  ...maxEnv,
 };
 const version = yc([
   'serverless', 'function', 'version', 'create',
@@ -207,6 +215,33 @@ else {
     '--retry-interval', '60s',
   ]);
   console.log('создан');
+}
+
+// ---------- таймер отчёта в MAX ----------
+const REPORT_TRIGGER = `${NAME}-report`;
+step(`Таймер ${REPORT_TRIGGER} (отчёт в чат MAX)`);
+const reportTrigger = ycFind(['serverless', 'trigger', 'get', '--name', REPORT_TRIGGER]);
+const reportTimer = reportTrigger?.rule?.timer;
+const reportFn = reportTimer?.invoke_function_with_retry?.function_id ?? reportTimer?.invoke_function?.function_id;
+if (reportTrigger && maxCron && reportFn === fn.id && reportTimer.cron_expression === maxCron) console.log('уже есть');
+else {
+  if (reportTrigger) {
+    yc(['serverless', 'trigger', 'delete', '--name', REPORT_TRIGGER]);
+    console.log('старый удалён');
+  }
+  if (maxCron) {
+    yc([
+      'serverless', 'trigger', 'create', 'timer',
+      '--name', REPORT_TRIGGER,
+      '--cron-expression', maxCron,
+      '--payload', REPORT_PAYLOAD,
+      '--invoke-function-id', fn.id,
+      '--invoke-function-service-account-id', sa.id,
+      '--retry-attempts', '3',
+      '--retry-interval', '60s',
+    ]);
+    console.log(`создан: каждый день в ${secrets.MAX_REPORT_TIME || DEFAULT_REPORT_TIME} (${reportTz})`);
+  } else console.log('бот MAX не настроен, таймер не нужен');
 }
 
 // ---------- API Gateway ----------

@@ -1,5 +1,5 @@
 // Отчёт за местный день: время работы компьютера, программы, правила и текст отчёта.
-// Текст готовится так, чтобы позже его можно было без переделки отправить ботом MAX.
+// Этот же текст отправляет бот MAX (daily.js).
 
 import { CATEGORIES } from './categories.js';
 import { browsingReport } from './browsing.js';
@@ -141,7 +141,7 @@ export function computeReport({ device, day, tz, sessions, apps, rules, snapshot
   return report;
 }
 
-/** Текст отчёта (для страницы сейчас и для бота MAX потом). */
+/** Текст отчёта (для страницы и для бота MAX). */
 export function reportText(r) {
   const lines = [`${r.device.name}, ${formatDay(r.day)}`];
   lines.push(r.online ? `Включён: ${r.online.from}–${r.online.to} (${formatMinutes(r.online.minutes)})` : 'Компьютер не включался');
