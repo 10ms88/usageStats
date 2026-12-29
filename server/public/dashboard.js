@@ -39,7 +39,6 @@ export function createDashboard(ui) {
 
   const catLabel = (c) => state.me.categories[c] || c;
   const catVar = (c) => `var(--cat-${CATEGORY_ORDER.includes(c) ? c : 'other'})`;
-  const isPhone = (st) => st.device.kind === 'phone';
   const shortMin = (m) => (m >= 60 ? `${Math.floor(m / 60)} ч${m % 60 ? ` ${m % 60}` : ''}` : `${m} мин`);
 
   async function stats(id, days) {
@@ -104,7 +103,7 @@ export function createDashboard(ui) {
     const { summary: sm, previous: pv } = st;
     return h('div.kpis',
       h('div.kpi.hero', h('div.kpi-label', 'В среднем в день'), h('div.kpi-value', sm.days_used ? formatMinutes(sm.avg_minutes) : '—'),
-        h('div.small.muted', `по ${sm.days_used} дн. с ${isPhone(st) ? 'данными' : 'компьютером'} из ${st.days.length}`), delta(sm.avg_minutes, pv?.days_used ? pv.avg_minutes : null)),
+        h('div.small.muted', `по ${sm.days_used} дн. с компьютером из ${st.days.length}`), delta(sm.avg_minutes, pv?.days_used ? pv.avg_minutes : null)),
       h('div.kpi', h('div.kpi-label', `Всего за ${st.days.length} дней`), h('div.kpi-value', formatMinutes(sm.total_minutes)), delta(sm.total_minutes, pv?.total_minutes)),
       h('div.kpi', h('div.kpi-label', 'Самый долгий день'), h('div.kpi-value', sm.peak_day ? formatMinutes(sm.peak_day.minutes) : '—'),
         sm.peak_day ? h('div.small.muted', fmtDay(sm.peak_day.day, { weekday: 'long', day: 'numeric', month: 'long' })) : null),
@@ -169,7 +168,7 @@ export function createDashboard(ui) {
         'aria-label': `${fmtDay(d.day, { day: 'numeric', month: 'long' })}: ${formatMinutes(d.minutes)}. Открыть отчёт за день` });
       const tipLines = () => [
         h('b', fmtDay(d.day, { weekday: 'long', day: 'numeric', month: 'long' })),
-        h('div', d.minutes ? `${d.has_activity ? 'Активно' : 'Открыты программы'}: ${formatMinutes(d.minutes)}` : isPhone(st) ? 'Данных нет' : 'Компьютер не использовался'),
+        h('div', d.minutes ? `${d.has_activity ? 'Активно' : 'Открыты программы'}: ${formatMinutes(d.minutes)}` : 'Компьютер не использовался'),
         d.online_minutes ? h('div.muted', `Включён ${d.online_from}–${d.online_to}`) : null,
         d.has_activity ? present.slice().reverse().map((c) => h('div.tip-row', h('i.swatch', { style: `background:${catVar(c)}` }), h('span', catLabel(c)), h('span.tip-val', formatMinutes(d.categories[c])))) : null,
         d.top_app ? h('div.muted', `Больше всего: ${d.top_app}`) : null,
@@ -196,7 +195,7 @@ export function createDashboard(ui) {
     if (limit != null) refLine(limit, 'лимит в день', 'ref-limit', true);
 
     // порядок слоёв: сетка, столбцы, линии-ориентиры поверх столбцов, прозрачные области наведения сверху
-    const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: 'img', 'aria-label': `Время по дням, ${st.from} — ${st.to}` },
+    const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: 'img', 'aria-label': `Время за компьютером по дням, ${st.from} — ${st.to}` },
       grid, cols.map((c) => c.g), refs, cols.map((c) => c.hit));
     host.append(svg);
     const noActivity = st.days.some((d) => d.minutes && !d.has_activity);
@@ -219,13 +218,13 @@ export function createDashboard(ui) {
       row.forEach((m, hr) => {
         const r = s('rect', { x: L + hr * cw + 1, y: T + wd * ch + 1, width: cw - 2, height: ch - 2, rx: 3, class: `heat heat-${level(m)}` });
         r.addEventListener('mousemove', (e) => showTip(e, h('b', `${WEEKDAYS[wd]}, ${String(hr).padStart(2, '0')}:00–${String(hr + 1).padStart(2, '0')}:00`),
-          h('div', m ? `в среднем ${m} мин из 60` : isPhone(st) ? 'приложения не открывали' : 'за компьютером не сидели')));
+          h('div', m ? `в среднем ${m} мин из 60` : 'за компьютером не сидели')));
         r.addEventListener('mouseleave', hideTip);
         cells.push(r);
       });
     });
     for (let hr = 0; hr < 24; hr += 3) cells.push(s('text', { x: L + hr * cw + cw / 2, y: H - 5, class: 'tick', 'text-anchor': 'middle' }, String(hr).padStart(2, '0')));
-    host.append(s('svg', { viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: 'img', 'aria-label': 'Время использования: дни недели и часы' }, cells));
+    host.append(s('svg', { viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: 'img', 'aria-label': 'Когда пользуются компьютером: дни недели и часы' }, cells));
     const scale = h('div.heat-scale.small.muted', 'меньше',
       [1, 2, 3, 4, 5].map((l) => h(`i.heat-swatch.heat-${l}`)), 'больше',
       h('span', { style: 'margin-left:auto' }, max ? `самый плотный час — ${max} мин` : ''));
@@ -314,11 +313,11 @@ export function createDashboard(ui) {
     const range = `${fmtDay(st.from, { day: 'numeric', month: 'long' })} — ${fmtDay(st.to, { day: 'numeric', month: 'long' })}`;
     const head = h('div.dash-head', h('div', h('h2.dash-title', device.name), h('div.small.muted', range)), periodSwitch);
 
-    const daily = h('div.card.wide-card', h('h2', isPhone(st) ? 'Время в приложениях по дням' : 'Время за компьютером по дням'));
-    const heat = h('div.card.wide-card', h('h2', isPhone(st) ? 'Когда сидит в айфоне' : 'Когда сидит за компьютером'), h('p.small.muted.sub', `Среднее за ${st.days.length} дней: сколько минут каждого часа ${isPhone(st) ? 'были открыты приложения' : 'компьютер использовался'}`));
+    const daily = h('div.card.wide-card', h('h2', 'Время за компьютером по дням'));
+    const heat = h('div.card.wide-card', h('h2', 'Когда сидит за компьютером'), h('p.small.muted.sub', `Среднее за ${st.days.length} дней: сколько минут каждого часа компьютер использовался`));
     const grid = h('div.dash-grid',
       h('div.card', h('h2', 'По категориям'), categoriesBlock(st)),
-      h('div.card', h('h2', isPhone(st) ? 'Приложения за период' : 'Программы за период'), topApps(st)));
+      h('div.card', h('h2', 'Программы за период'), topApps(st)));
     show(cards, head, tiles(st), daily, heat, grid, h('div.card', tableView(st)));
 
     // ширина графиков зависит от карточки, поэтому рисуем после вставки в страницу и при изменении размера

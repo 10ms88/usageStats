@@ -13,7 +13,6 @@ import { exportBackup } from './backup.js';
 import { toUtc, fromUtc, localDay, dayBounds, isDay, isHHMM } from './time.js';
 import { RateLimiter, clientIp } from './ratelimit.js';
 import { deviceStatus, recordGoodbye } from './health.js';
-import { createPhone, renewPhone, phoneFromToken, ingestPhoneEvent, isPhone } from './phone.js';
 import { agentRelease, updateFor, CHUNK } from './update.js';
 
 export const DEFAULT_TZ = 'Europe/Moscow';
@@ -26,8 +25,6 @@ export function createLimits() {
     login: new RateLimiter({ limit: 10, windowMs: 15 * 60000 }),
     register: new RateLimiter({ limit: 20, windowMs: 60 * 60000 }),
     token: new RateLimiter({ limit: 30, windowMs: 10 * 60000 }),
-    // все события одного айфона: адрес лежит в «Быстрых командах» ребёнка, им можно засыпать базу
-    phone: new RateLimiter({ limit: 200, windowMs: 10 * 60000 }),
   };
 }
 
@@ -64,7 +61,6 @@ function deviceView(d, now, appsById = new Map()) {
   const online = !!d.last_seen_at && now - fromUtc(d.last_seen_at) < ONLINE_MS;
   return {
     id: d.id,
-    kind: d.kind ?? 'computer',
     name: d.name,
     created_at: d.created_at,
     last_seen_at: d.last_seen_at,
@@ -152,18 +148,6 @@ async function handleApi(request, { store, config, limits, agentFile, sendToMax 
     return new Response(bytes, { status: 200, headers: { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store' } });
   }
 
-  // ---------- айфон («Быстрые команды») ----------
-  let ph;
-  if ((ph = match('/api/v1/phone/:token/:event', path)) && ['open', 'close'].includes(ph.event)) {
-    // закрытие можно слать и обычным GET: так в «Быстрых командах» нечего настраивать, кроме адреса
-    if (method !== 'POST' && !(ph.event === 'close' && method === 'GET')) throw new HttpError(405, 'Для открытия выберите метод POST');
-    const device = await counted(limits.token, ip, () => phoneFromToken(store, ph.token));
-    guard(limits.phone, device.id);
-    limits.phone.hit(device.id);
-    const { app } = ph.event === 'open' ? await readBody(request) : {};
-    return json(await ingestPhoneEvent(store, device, ph.event, app, { id: newId(), now, tz }), 202);
-  }
-
   // ---------- вход ----------
   if (path === '/api/login' && method === 'POST') {
     return counted(limits.login, ip, async () => {
@@ -194,16 +178,7 @@ async function handleApi(request, { store, config, limits, agentFile, sendToMax 
     const name = text(body.name, 'Название компьютера', { required: true, max: 60 });
     return json(await createPairCode(store, name, now), 201);
   }
-  if (path === '/api/devices/phone' && method === 'POST') {
-    const body = await readBody(request);
-    return json(await createPhone(store, text(body.name, 'Название айфона', { required: true, max: 60 }), now), 201);
-  }
   let p;
-  if ((p = match('/api/devices/:id/phone-urls', path)) && method === 'POST') {
-    const d = await getDeviceOr404(store, p.id);
-    if (!isPhone(d)) throw new HttpError(400, 'Это не айфон');
-    return json(await renewPhone(store, d));
-  }
   if ((p = match('/api/devices/:id', path))) {
     const d = await getDeviceOr404(store, p.id);
     if (method === 'PATCH') {

@@ -162,7 +162,6 @@ async function runNightly() {
   try {
     const n = await store.deleteSnapshotsBefore(toUtc(Date.now() - SNAPSHOT_TTL_DAYS * 24 * 3600000));
     await store.deleteExpiredPairCodes(toUtc(Date.now()));
-    await store.deletePhoneEventsBefore((Date.now() - SNAPSHOT_TTL_DAYS * 24 * 3600000) * 1000);
     const pages = await store.deletePageTimesBefore(new Date(Date.now() - PAGE_TTL_DAYS * 24 * 3600000).toISOString().slice(0, 10));
     console.log(`удалено старых снимков: ${n}, вкладок: ${pages}`);
   } catch (e) {
@@ -176,7 +175,7 @@ async function runDailyReport() {
   const { store, sendToMax } = await getApp();
   if (!sendToMax) throw new Error('Не заданы MAX_BOT_TOKEN и MAX_CHAT_ID');
   const sent = await sendDailyReport(store, sendToMax, Date.now(), process.env.REPORT_TZ || DEFAULT_TZ);
-  console.log(sent ? 'отчёт отправлен в MAX' : 'устройств нет, отчёт не отправлен');
+  console.log(sent ? 'отчёт отправлен в MAX' : 'компьютеров нет, отчёт не отправлен');
   return { statusCode: 200, body: sent ? 'sent' : 'empty' };
 }
 

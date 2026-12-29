@@ -12,8 +12,8 @@ export async function sha256(text) {
   return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-export const randomBytes = (n) => crypto.getRandomValues(new Uint8Array(n));
-export const b64url = (bytes) => Buffer.from(bytes).toString('base64url');
+const randomBytes = (n) => crypto.getRandomValues(new Uint8Array(n));
+const b64url = (bytes) => Buffer.from(bytes).toString('base64url');
 
 /** «ABCD-2345» → «ABCD2345». */
 export const normalizeCode = (code) => String(code ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');

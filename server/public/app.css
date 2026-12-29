@@ -61,7 +61,6 @@ code.cmd { display: block; padding: 10px; border-radius: 8px; background: var(--
 .bar-name { min-width: 0; }
 details summary { cursor: pointer; }
 
-.steps { margin: 6px 0 14px; padding-left: 22px; display: grid; gap: 4px; }
 .danger-text { color: var(--danger); }
 
 /* ---------- дашборд ---------- */
