@@ -28,7 +28,6 @@ export const SCHEMA = [
     active_title Utf8,
     activity_at Utf8,
     health Utf8,
-    kind Utf8,
     PRIMARY KEY (id),
     INDEX idx_token GLOBAL ON (token_hash)
   )`,
@@ -110,14 +109,6 @@ export const SCHEMA = [
     PRIMARY KEY (device_id, day, app_id, title),
     INDEX idx_day GLOBAL ON (day)
   )`,
-  // события «Быстрых команд» айфона; id — время в микросекундах
-  `CREATE TABLE IF NOT EXISTS phone_events (
-    device_id Utf8 NOT NULL,
-    id Int64 NOT NULL,
-    event Utf8 NOT NULL,
-    app_id Utf8,
-    PRIMARY KEY (device_id, id)
-  )`,
 ];
 
 // Колонки, добавленные после первого выпуска: [таблица, колонка, ALTER TABLE ...]
@@ -130,8 +121,6 @@ export const MIGRATIONS = [
   ['app_sessions', 'last_title', 'ALTER TABLE app_sessions ADD COLUMN last_title Utf8'],
   // здоровье агента: загрузка Windows, сон, прощание (агент 0.4.0)
   ['devices', 'health', 'ALTER TABLE devices ADD COLUMN health Utf8'],
-  // вид устройства: NULL — компьютер, phone — айфон
-  ['devices', 'kind', 'ALTER TABLE devices ADD COLUMN kind Utf8'],
 ];
 
 // ---------- значения ----------
@@ -214,10 +203,10 @@ export async function createYdbStore({ connectionString, credentialsProvider }) 
     },
     async upsertDevice(d) {
       await sql`UPSERT INTO devices (id, name, token_hash, created_at, last_seen_at, last_snapshot_at, last_seq, agent_version,
-          active_app, active_title, activity_at, health, kind)
+          active_app, active_title, activity_at, health)
         VALUES (${txt(d.id)}, ${txt(d.name)}, ${txt(d.token_hash)}, ${txt(d.created_at)}, ${optTxt(d.last_seen_at)},
                 ${optTxt(d.last_snapshot_at)}, ${i64(d.last_seq ?? 0)}, ${optTxt(d.agent_version)},
-                ${optTxt(d.active_app)}, ${optTxt(d.active_title)}, ${optTxt(d.activity_at)}, ${optTxt(d.health)}, ${optTxt(d.kind)})`;
+                ${optTxt(d.active_app)}, ${optTxt(d.active_title)}, ${optTxt(d.activity_at)}, ${optTxt(d.health)})`;
     },
     async deleteDevice(id) {
       const d = txt(id);
@@ -228,7 +217,6 @@ export async function createYdbStore({ connectionString, credentialsProvider }) 
         await tx`DELETE FROM rules WHERE device_id = ${d}`;
         await tx`DELETE FROM alerts_sent WHERE device_id = ${d}`;
         await tx`DELETE FROM page_times WHERE device_id = ${d}`;
-        await tx`DELETE FROM phone_events WHERE device_id = ${d}`;
         await tx`DELETE FROM devices WHERE id = ${d}`;
       });
     },
@@ -326,18 +314,6 @@ export async function createYdbStore({ connectionString, credentialsProvider }) 
         total += old.length;
       }
       return total;
-    },
-
-    // --- события айфонов ---
-    async insertPhoneEvent(e) {
-      await sql`UPSERT INTO phone_events (device_id, id, event, app_id)
-        VALUES (${txt(e.device_id)}, ${i64(e.id)}, ${txt(e.event)}, ${optTxt(e.app_id)})`;
-    },
-    async listPhoneEvents(deviceId, limit) {
-      return rows(await sql`SELECT * FROM phone_events WHERE device_id = ${txt(deviceId)} ORDER BY id DESC LIMIT ${unsafe(String(Number(limit)))}`);
-    },
-    async deletePhoneEventsBefore(id) {
-      await sql`DELETE FROM phone_events WHERE id < ${i64(id)}`;
     },
 
     // --- правила ---

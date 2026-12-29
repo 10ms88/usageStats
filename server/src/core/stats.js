@@ -135,7 +135,7 @@ export function computeStats({ device, days, prevDays = [], tz, sessions, apps, 
   const deviceLimit = rules.find((r) => !r.app_id && !r.category && r.limit_minutes != null)?.limit_minutes ?? null;
 
   return {
-    device: { id: device.id, name: device.name, kind: device.kind ?? 'computer' },
+    device: { id: device.id, name: device.name },
     from: days[0],
     to: days[days.length - 1],
     days: rows,
